@@ -1,4 +1,5 @@
 pub mod schema;
+pub mod server;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -10,6 +11,7 @@ pub use schema::{
     AccentMode, ClientLocale, CornerRoundness, LogoStyle, Preferences, ServerKind, ThemeMode,
     TitleStyle, TrayIconStyle,
 };
+pub use server::SERVER;
 
 pub fn app_config_dir() -> Result<PathBuf> {
     let base = BaseDirs::new().context("Could not determine OS config directory")?;

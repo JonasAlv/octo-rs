@@ -54,7 +54,11 @@ pub async fn save_cached_news(announcements: &[NewsItem], patch_notes: &[NewsIte
 }
 
 pub async fn fetch_news(forum: u8) -> Result<Vec<NewsItem>> {
-    let url = format!("https://octowow.st/forum/octonews.php?mode=list&forum={forum}&limit=5");
+    let base = crate::config::SERVER
+        .endpoints
+        .base_url
+        .trim_end_matches('/');
+    let url = format!("{base}/forum/octonews.php?mode=list&forum={forum}&limit=5");
     let resp = reqwest::Client::builder()
         .user_agent("node-fetch/1.0 (+https://github.com/bitinn/node-fetch)")
         .timeout(std::time::Duration::from_secs(8))

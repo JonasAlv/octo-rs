@@ -9,9 +9,8 @@ use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-use crate::config::app_config_dir;
+use crate::config::{SERVER, app_config_dir};
 
-const BASE_URL: &str = "https://octowow.st";
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const PRELAUNCH_TIMEOUT: Duration = Duration::from_secs(4);
@@ -179,7 +178,10 @@ pub async fn sign_in_via_browser() -> Result<AuthState> {
     let port = listener.local_addr()?.port();
     let state = generate_state();
 
-    let authorize_url = format!("{BASE_URL}/launcher/authorize?lp={port}&st={state}");
+    let authorize_url = format!(
+        "{}/launcher/authorize?lp={port}&st={state}",
+        SERVER.endpoints.base_url
+    );
     tracing::info!("Opening browser sign-in on loopback :{port}");
     open::that_detached(&authorize_url).context("Failed to open system browser for sign-in")?;
 
@@ -222,7 +224,10 @@ pub async fn sign_in_via_browser() -> Result<AuthState> {
 
     let client = build_client(REQUEST_TIMEOUT)?;
     let resp = client
-        .post(format!("{BASE_URL}/api/launcher/session"))
+        .post(format!(
+            "{}/api/launcher/session",
+            SERVER.endpoints.base_url
+        ))
         .header("x-launcher-version", env!("CARGO_PKG_VERSION"))
         .json(&serde_json::json!({ "code": code }))
         .send()
@@ -258,7 +263,10 @@ pub async fn refresh_priority_address(auth: &mut AuthState, timeout: Duration) -
 
     let client = build_client(timeout)?;
     let resp = client
-        .post(format!("{BASE_URL}/api/launcher/address"))
+        .post(format!(
+            "{}/api/launcher/address",
+            SERVER.endpoints.base_url
+        ))
         .header("authorization", format!("Bearer {token}"))
         .header("x-launcher-version", env!("CARGO_PKG_VERSION"))
         .json(&serde_json::json!({}))

@@ -9,8 +9,14 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-const RELEASES_API_URL: &str = "https://api.github.com/repos/JonasAlv/octo-rs/releases/latest";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn releases_api_url() -> String {
+    format!(
+        "https://api.github.com/repos/{}/releases/latest",
+        crate::config::SERVER.github_repo
+    )
+}
 
 #[derive(Debug, Clone)]
 pub enum UpdateOutcome {
@@ -152,7 +158,7 @@ where
         .build()?;
 
     let release: LatestRelease = client
-        .get(RELEASES_API_URL)
+        .get(releases_api_url())
         .send()
         .await
         .context("Failed to check GitHub releases")?

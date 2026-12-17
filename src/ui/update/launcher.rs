@@ -20,9 +20,11 @@ impl OctoApp {
                 }
                 Some(Task::perform(
                     async {
-                        let (ann, patch) =
-                            tokio::try_join!(news::fetch_news(2), news::fetch_news(4))
-                                .map_err(|e| e.to_string())?;
+                        let (ann, patch) = tokio::try_join!(
+                            news::fetch_news(crate::config::SERVER.endpoints.announcements_forum),
+                            news::fetch_news(crate::config::SERVER.endpoints.patch_notes_forum)
+                        )
+                        .map_err(|e| e.to_string())?;
                         news::save_cached_news(&ann, &patch).await;
                         Ok((ann, patch))
                     },

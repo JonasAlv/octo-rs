@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session};
 use tokio::sync::Mutex;
 
-const CLIENT_TORRENT_URL: &str = "https://dl.octowow.st/download/client.torrent";
+use crate::config::SERVER;
 
 static TORRENT_SESSION: OnceLock<Mutex<Option<Arc<Session>>>> = OnceLock::new();
 
@@ -48,7 +48,7 @@ where
 
     let handle = match session
         .add_torrent(
-            AddTorrent::from_url(CLIENT_TORRENT_URL),
+            AddTorrent::from_url(&SERVER.endpoints.torrent_url),
             Some(client_torrent_opts(client_dir)),
         )
         .await
@@ -116,7 +116,7 @@ pub async fn start_seeding(client_dir: &Path) -> Result<()> {
 
     match session
         .add_torrent(
-            AddTorrent::from_url(CLIENT_TORRENT_URL),
+            AddTorrent::from_url(&SERVER.endpoints.torrent_url),
             Some(client_torrent_opts(client_dir)),
         )
         .await

@@ -3,7 +3,8 @@ use iced::widget::{
 };
 use iced::{Alignment, ContentFit, Element, Length};
 
-use crate::core::artwork::{ARTWORKS_URL, ArtworkItem};
+use crate::config::SERVER;
+use crate::core::artwork::ArtworkItem;
 use crate::ui::app::{Message, OctoApp};
 use crate::ui::theme::{self, Palette, icons, tabler_icon};
 use crate::ui::tokens;
@@ -40,7 +41,7 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
         button(tabler_icon(icons::LINK_EXTERNAL, 14).color(p.accent_fg))
             .style(theme::ghost_button_style(p))
             .padding([4, 6])
-            .on_press(Message::OpenUrl(ARTWORKS_URL.to_string())),
+            .on_press(Message::OpenUrl(SERVER.endpoints.artworks_url.clone())),
         space::horizontal(),
         row![
             tabler_icon(icons::SEARCH, 15).color(p.text_secondary),

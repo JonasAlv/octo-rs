@@ -9,10 +9,8 @@ use serde::Deserialize;
 use sha1::{Digest, Sha1};
 use tokio::io::AsyncWriteExt;
 
+use crate::config::SERVER;
 use crate::core::torrent;
-
-const MANIFEST_BASE_URL: &str = "https://octowow.st";
-const RAID_VISUALS_URL: &str = "https://dl.octowow.st/client/latest/Data/patch-O.mpq";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -186,7 +184,10 @@ where
         .user_agent("node-fetch/1.0 (+https://github.com/bitinn/node-fetch)")
         .build()?;
 
-    let manifest_url = format!("{MANIFEST_BASE_URL}/api/file/{version}/manifest.json");
+    let manifest_url = format!(
+        "{}/api/file/{version}/manifest.json",
+        SERVER.endpoints.base_url
+    );
     tracing::info!("Fetching manifest from {manifest_url}");
 
     let envelope: ManifestEnvelope = client
@@ -270,7 +271,10 @@ where
             bail!("Update cancelled");
         }
         let rel_unix = entry.rel_path.to_string_lossy().replace('\\', "/");
-        let url = format!("{MANIFEST_BASE_URL}/api/file/{version}/{rel_unix}");
+        let url = format!(
+            "{}/api/file/{version}/{rel_unix}",
+            SERVER.endpoints.base_url
+        );
         let dest = client_dir.join(&entry.rel_path);
         if let Some(parent) = dest.parent() {
             tokio::fs::create_dir_all(parent).await?;
@@ -372,12 +376,13 @@ pub async fn sync_raid_visuals(client_dir: &Path, enabled: bool) -> Result<()> {
     if let Some(parent) = target.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    tracing::info!("Downloading Updated Raid Visuals from {RAID_VISUALS_URL}");
+    let raid_url = SERVER.endpoints.raid_visuals_url.as_str();
+    tracing::info!("Downloading Updated Raid Visuals from {raid_url}");
     let tmp = target.with_extension("mpq.part");
     let resp = reqwest::Client::builder()
         .user_agent("node-fetch/1.0 (+https://github.com/bitinn/node-fetch)")
         .build()?
-        .get(RAID_VISUALS_URL)
+        .get(raid_url)
         .send()
         .await?
         .error_for_status()?;

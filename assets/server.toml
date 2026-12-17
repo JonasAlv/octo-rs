@@ -1,0 +1,28 @@
+app_id = "octolauncher"
+name = "OctoWoW"
+subtitle = "Mysteries of Azeroth"
+github_repo = "JonasAlv/octo-rs"
+catalogs_base_url = "https://raw.githubusercontent.com/JonasAlv/octo-rs/main/assets/catalogs"
+
+[endpoints]
+base_url = "https://octowow.st"
+live_realmlist = "play.octowow.st"
+ptr_realmlist = "octowow.st"
+announcements_forum = 2
+patch_notes_forum = 4
+addons_url = "https://octowow.st/api/addons.json"
+artworks_url = "https://octowow.st/artworks"
+torrent_url = "https://dl.octowow.st/download/client.torrent"
+raid_visuals_url = "https://dl.octowow.st/client/latest/Data/patch-O.mpq"
+hd_index_url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/index.html"
+hd_readme_url = "https://github.com/fmustafayaman/OctoWoW-HD-Switch#readme"
+hd_manifest_url = "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/latest/download/manifest-v3.json"
+hd_switch_zip_url = "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/download/v1.2.7/OctoWoW-HD-Switch-v1.2.7.zip"
+
+[features]
+ptr = true
+priority_auth = true
+artworks = true
+mods = true
+hd_packs = true
+client_112_patches = true

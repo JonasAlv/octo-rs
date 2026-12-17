@@ -5,8 +5,7 @@ use anyhow::{Context, Result};
 
 use serde::{Deserialize, Serialize};
 
-pub const ARTWORKS_URL: &str = "https://octowow.st/artworks";
-const BASE_ORIGIN: &str = "https://octowow.st";
+use crate::config::SERVER;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtworkItem {
@@ -64,9 +63,9 @@ fn abs_url(raw: &str) -> String {
     if raw.starts_with("http://") || raw.starts_with("https://") {
         raw.to_string()
     } else if raw.starts_with('/') {
-        format!("{BASE_ORIGIN}{raw}")
+        format!("{}{raw}", SERVER.endpoints.base_url)
     } else {
-        format!("{BASE_ORIGIN}/{raw}")
+        format!("{}/{raw}", SERVER.endpoints.base_url)
     }
 }
 
@@ -573,7 +572,7 @@ fn strip_tags(s: &str) -> String {
 
 pub async fn fetch_artworks() -> Result<Vec<ArtworkItem>, String> {
     let html = http_client()?
-        .get(ARTWORKS_URL)
+        .get(&SERVER.endpoints.artworks_url)
         .send()
         .await
         .map_err(|e| format!("Failed to fetch artworks: {e}"))?
