@@ -1,0 +1,731 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use iced::widget::{
+    button, column, container, image, mouse_area, pick_list, progress_bar, row, space, stack, text,
+};
+use iced::{
+    Alignment, Color, ContentFit, Element, Font, Length, Padding, Size, Subscription, Task, Theme,
+    window,
+};
+
+use crate::config::{
+    AccentMode, ClientLocale, CornerRoundness, LogoStyle, Preferences, ServerKind, ThemeMode,
+    TitleStyle, TrayIconStyle, is_valid_client_dir, load_preferences, save_preferences,
+};
+use crate::core::addons::AddonInfo;
+use crate::core::artwork::{self, ArtworkItem};
+use crate::core::auth::{self, AuthState};
+use crate::core::news::NewsItem;
+use crate::core::torrent;
+use crate::core::updater::UpdateProgress;
+use crate::platform::{self, ProtonInstall};
+use crate::ui::logo::{crest_logo, crest_window_icon};
+use crate::ui::modals;
+use crate::ui::theme::{self, Palette, icons, tabler_icon};
+use crate::ui::tokens;
+use crate::ui::tray::AppTray;
+use crate::ui::widgets::{accent_text, circle_btn, render_tab_content, resize_handles, seg_tab};
+
+pub const RECOMMENDED_ADDONS: &[&str] = &[
+    "AtlasLoot",
+    "pfExtend",
+    "pfQuest",
+    "pfQuest-turtle",
+    "SellValue",
+    "TurtleMail",
+];
+
+pub(in crate::ui) fn main_window_settings(
+    palette: Palette,
+    logo_style: LogoStyle,
+) -> window::Settings {
+    window::Settings {
+        size: Size::new(1000.0, 700.0),
+        min_size: Some(Size::new(900.0, 620.0)),
+        decorations: false,
+        icon: crest_window_icon(palette, logo_style, 64),
+        #[cfg(target_os = "linux")]
+        platform_specific: window::settings::PlatformSpecific {
+            application_id: "octolauncher".to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    News,
+    Tweaks,
+    Addons,
+    Mods,
+    Artworks,
+    Theme,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddonTab {
+    Recommended,
+    Available,
+    Installed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModsTab {
+    Mods,
+    HdPacks,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    DragWindow,
+    ResizeWindow(window::Direction),
+    MinimizeWindow,
+    ToggleMaximizeWindow,
+    CloseWindow,
+    WindowDragReady(Option<window::Id>),
+    WindowResizeReady(window::Direction, Option<window::Id>),
+    WindowMinimizeReady(Option<window::Id>),
+    WindowMaximizeReady(Option<window::Id>),
+    WindowIconReady(Option<window::Id>),
+    WindowShowReady,
+    WindowHideToTrayReady(Option<window::Id>),
+    WindowOpened(window::Id),
+    PollTray,
+    SelectTab(Tab),
+    ToggleSettings(bool),
+    PickClientDir,
+    PickClientDirForInstall,
+    ClientDirSelected(Option<PathBuf>),
+    OpenClientFolder,
+    OpenLogFile,
+    ToggleDesktopEntry,
+    DesktopEntryDone(Result<bool, String>),
+    SelectServer(ServerKind),
+    SelectLocale(ClientLocale),
+    SelectProton(String),
+    ToggleCleanWdb(bool),
+    ToggleMinimizeToTray(bool),
+    ToggleShareDownloads(bool),
+    ToggleTorrentDownload(bool),
+    ToggleExitOnLaunch(bool),
+    ToggleSoftwareRendering(bool),
+    ToggleProtonWayland(bool),
+    ToggleProtonWow64(bool),
+    SetLaunchArgs(String),
+    ToggleRaidVisuals(bool),
+    ToggleLargeAddress(bool),
+    ToggleAutoLoot(bool),
+    ToggleSoundInBg(bool),
+    SetFov(String),
+    SetFarClip(String),
+    SetFrillDistance(String),
+    SetCameraDistance(String),
+    SetNameplateRange(String),
+    ResetTweaks,
+    SetThemeMode(ThemeMode),
+    SetAccentMode(AccentMode),
+    SetCornerRoundness(CornerRoundness),
+    SetTrayIconStyle(TrayIconStyle),
+    SetLogoStyle(LogoStyle),
+    SetTitleStyle(TitleStyle),
+    SetBackgroundArtwork(Option<String>),
+    DownloadArtwork(String),
+    ArtworkDownloadProgress(String, u8),
+    ArtworkLoaded(Result<(String, PathBuf), String>),
+    LoadArtworks,
+    RefreshArtworks,
+    ArtworksLoaded(Result<Vec<ArtworkItem>, String>),
+    ArtworkThumbsBatchLoaded(Vec<(String, u32, u32, Vec<u8>)>),
+    DownloadAllArtworkThumbs,
+    ArtworkAllThumbsProgress(usize, usize),
+    ArtworkAllThumbsDone(Result<usize, String>),
+    SetArtworkSearch(String),
+    SetArtworkPage(usize),
+    PollSystemTheme,
+    LoadNews,
+    NewsLoaded(Result<(Vec<NewsItem>, Vec<NewsItem>), String>),
+    OpenUrl(String),
+    SignInPriority,
+    SignInCompleted(Result<AuthState, String>),
+    SignOutPriority,
+    StartVerify,
+    CancelVerify,
+    VerifyProgress(UpdateProgress),
+    VerifyFinished(Result<(u64, u64), String>),
+    SeedingStarted(Result<(), String>),
+    SeedingStopped,
+    LaunchGame,
+    GameLaunched(Result<(), String>),
+    PollGameStatus,
+    GameStatusChecked(bool),
+    LoadAddons,
+    AddonsLoaded(Result<Vec<AddonInfo>, String>),
+    SetAddonSearch(String),
+    SetAddonTab(AddonTab),
+    SetAddonPage(usize),
+    SelectAddonDetail(Option<Box<AddonInfo>>),
+    ToggleCustomAddonForm,
+    SetCustomAddonName(String),
+    SetCustomAddonUrl(String),
+    SubmitCustomAddon,
+    InstallAddon(String, String, Option<String>),
+    RemoveAddon(String),
+    AddonActionDone(Result<String, String>),
+    ToggleMod(&'static str, bool),
+    SetModsTab(ModsTab),
+    LoadModMetadata,
+    ModMetadataLoaded(HashMap<String, (String, String)>, Option<String>),
+    ToggleHdPack(&'static str, bool),
+    DeleteHdPack(&'static str),
+    ToggleHdPackConfig(bool),
+    ToggleHdFile(usize, bool),
+    DeleteHdFile(usize),
+    HdPackProgress(crate::core::hd_packs::HdPackProgress),
+    HdPackDone(Result<String, String>),
+    PickCustomDll,
+    CustomDllSelected(Option<PathBuf>),
+    ModActionDone(Result<String, String>),
+    Noop,
+}
+
+pub struct OctoApp {
+    pub(super) prefs: Preferences,
+    pub(super) auth_state: AuthState,
+    pub(super) palette: Palette,
+    pub(super) artwork_accent: Option<Color>,
+    pub(super) background_handle: Option<image::Handle>,
+    pub(super) active_tab: Tab,
+    pub(super) show_settings: bool,
+    pub(super) pending_install_after_pick: bool,
+    pub(super) is_maximized: bool,
+    pub(super) main_window: Option<window::Id>,
+    pub(super) window_hidden: bool,
+    pub(super) tray: Option<AppTray>,
+    pub(super) proton_versions: Vec<ProtonInstall>,
+    pub(super) announcements: Vec<NewsItem>,
+    pub(super) patch_notes: Vec<NewsItem>,
+    pub(super) news_loading: bool,
+    pub(super) artworks: Vec<ArtworkItem>,
+    pub(super) artworks_loading: bool,
+    pub(super) artwork_thumbs: HashMap<String, image::Handle>,
+    pub(super) cached_artwork_ids: HashSet<String>,
+    pub(super) missing_artworks_count: usize,
+    pub(super) artwork_search: String,
+    pub(super) artwork_page: usize,
+    pub(super) downloading_artwork: Option<(String, u8, bool)>,
+    pub(super) downloading_all_thumbs: Option<(usize, usize)>,
+    pub(super) addons: Vec<AddonInfo>,
+    pub(super) selected_addon: Option<AddonInfo>,
+    pub(super) addon_search: String,
+    pub(super) addon_tab: AddonTab,
+    pub(super) addon_page: usize,
+    pub(super) mods_tab: ModsTab,
+    pub(super) mod_releases: HashMap<String, (String, String)>,
+    pub(super) hd_release: Option<String>,
+    pub(super) custom_dlls: Vec<String>,
+    pub(super) has_vanilla_fixes: bool,
+    pub(super) hd_disk_state: crate::core::hd_packs::HdDiskState,
+    pub(super) desktop_entry_installed: bool,
+    pub(super) show_hd_pack_config: bool,
+    pub(super) show_custom_addon: bool,
+    pub(super) custom_addon_name: String,
+    pub(super) custom_addon_url: String,
+    pub(super) fov_input: String,
+    pub(super) far_clip_input: String,
+    pub(super) frill_input: String,
+    pub(super) camera_input: String,
+    pub(super) nameplate_input: String,
+    pub(super) status_line: String,
+    pub(super) progress: Option<f32>,
+    pub(super) busy: bool,
+    pub(super) game_running: bool,
+    pub(super) last_game_launch: Option<std::time::Instant>,
+    pub(super) cancel_flag: Arc<AtomicBool>,
+}
+
+impl OctoApp {
+    pub fn new() -> (Self, Task<Message>) {
+        let prefs = load_preferences();
+        let (background_handle, artwork_accent, pending_artwork) =
+            match prefs.background_artwork.as_deref() {
+                Some(id) => match artwork::cached_artwork_path(id) {
+                    Some(path) => {
+                        let accent = artwork::get_or_extract_artwork_accent(id, &path)
+                            .map(|(r, g, b)| Color::from_rgb(r, g, b));
+                        let handle = match artwork::decode_background_rgba(&path) {
+                            Some((w, h, rgba)) => image::Handle::from_rgba(w, h, rgba),
+                            None => image::Handle::from_path(path),
+                        };
+                        (Some(handle), accent, None)
+                    }
+                    None => (None, None, Some(id.to_string())),
+                },
+                None => (None, None, None),
+            };
+        let palette = Palette::resolve(
+            prefs.theme_mode,
+            prefs.accent_mode,
+            prefs.corner_roundness,
+            artwork_accent,
+            background_handle.is_some(),
+        );
+        let tray = AppTray::new(palette, prefs.tray_icon_style, prefs.logo_style);
+        let proton_versions = platform::list_proton_versions();
+        let status_line = match prefs.client_dir.as_deref() {
+            Some(dir) => format!("Client: {dir}"),
+            None => "No client folder selected — open Settings or click Install".to_string(),
+        };
+        let (announcements, patch_notes) =
+            crate::core::news::load_cached_news().unwrap_or_default();
+        let news_loading = announcements.is_empty() && patch_notes.is_empty();
+        let (main_id, open_task) = window::open(main_window_settings(palette, prefs.logo_style));
+        let mut app = Self {
+            fov_input: prefs.config.field_of_view.to_string(),
+            far_clip_input: prefs.config.far_clip.to_string(),
+            frill_input: prefs.config.frill_distance.to_string(),
+            camera_input: prefs.config.camera_distance.to_string(),
+            nameplate_input: prefs.config.nameplate_range.to_string(),
+            prefs,
+            auth_state: auth::load_auth_state(),
+            palette,
+            artwork_accent,
+            background_handle,
+            active_tab: Tab::News,
+            show_settings: false,
+            pending_install_after_pick: false,
+            is_maximized: false,
+            main_window: Some(main_id),
+            window_hidden: false,
+            tray,
+            proton_versions,
+            announcements,
+            patch_notes,
+            news_loading,
+            artworks: Vec::new(),
+            artworks_loading: false,
+            artwork_thumbs: HashMap::new(),
+            cached_artwork_ids: HashSet::new(),
+            missing_artworks_count: 0,
+            artwork_search: String::new(),
+            artwork_page: 0,
+            downloading_artwork: None,
+            downloading_all_thumbs: None,
+            addons: Vec::new(),
+            selected_addon: None,
+            addon_search: String::new(),
+            addon_tab: AddonTab::Recommended,
+            addon_page: 0,
+            mods_tab: ModsTab::Mods,
+            mod_releases: crate::core::mods::load_cached_mod_releases(),
+            hd_release: crate::core::hd_packs::load_cached_hd_release(),
+            custom_dlls: Vec::new(),
+            has_vanilla_fixes: false,
+            hd_disk_state: crate::core::hd_packs::HdDiskState::default(),
+            desktop_entry_installed: platform::is_desktop_entry_installed(),
+            show_hd_pack_config: false,
+            show_custom_addon: false,
+            custom_addon_name: String::new(),
+            custom_addon_url: String::new(),
+            status_line,
+            progress: None,
+            busy: false,
+            game_running: platform::is_game_running(),
+            last_game_launch: None,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+        };
+
+        app.refresh_mod_disk_state();
+        let mut tasks = vec![
+            open_task.map(Message::WindowOpened),
+            Task::done(Message::LoadNews),
+        ];
+        if pending_artwork.is_some() {
+            tasks.push(Task::done(Message::LoadArtworks));
+        }
+        if app.desktop_entry_installed {
+            let color = app.palette.accent_fg;
+            let style = app.prefs.logo_style;
+            tasks.push(Task::perform(
+                async move {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = platform::refresh_desktop_entry_if_moved(
+                            || crate::ui::logo::render_octopus_rgba(color, style, 256),
+                            256,
+                        );
+                    })
+                    .await;
+                },
+                |_| Message::Noop,
+            ));
+        }
+        if app.prefs.use_torrent_download
+            && app.prefs.share_downloads
+            && let Some(dir) = app.prefs.client_dir.clone()
+            && is_valid_client_dir(std::path::Path::new(&dir))
+        {
+            tasks.push(Task::perform(
+                async move {
+                    torrent::start_seeding(std::path::Path::new(&dir))
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                Message::SeedingStarted,
+            ));
+        }
+        (app, Task::batch(tasks))
+    }
+
+    pub fn title(&self, _id: window::Id) -> String {
+        format!("OctoWoW Launcher — {}", self.prefs.server.realm_name())
+    }
+
+    pub fn theme(&self, _id: window::Id) -> Theme {
+        if self.palette.is_dark {
+            Theme::Dark
+        } else {
+            Theme::Light
+        }
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = Vec::new();
+        if self.tray.is_some() {
+            subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Message::PollTray));
+        }
+        subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::PollGameStatus));
+        if self.prefs.theme_mode == ThemeMode::System
+            || self.prefs.accent_mode == AccentMode::System
+            || self.prefs.tray_icon_style == TrayIconStyle::Monochrome
+        {
+            subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::PollSystemTheme));
+        }
+        Subscription::batch(subs)
+    }
+
+    pub(in crate::ui) fn refresh_artwork_disk_state(&mut self) {
+        self.cached_artwork_ids = self
+            .artworks
+            .iter()
+            .filter(|item| artwork::cached_thumb_path(&item.id).is_some())
+            .map(|item| item.id.clone())
+            .collect();
+        self.missing_artworks_count = artwork::missing_thumb_count(&self.artworks);
+    }
+
+    pub(in crate::ui) fn refresh_mod_disk_state(&mut self) {
+        if let Some(dir) = self.prefs.client_dir.as_deref() {
+            let path = std::path::Path::new(dir);
+            self.custom_dlls = crate::core::mods::list_dlls_txt(path);
+            self.has_vanilla_fixes =
+                crate::config::resolve_path_ci(path, &["VanillaFixes.exe"]).is_file();
+            self.hd_disk_state = crate::core::hd_packs::HdDiskState::scan(path);
+        } else {
+            self.custom_dlls.clear();
+            self.has_vanilla_fixes = false;
+            self.hd_disk_state = crate::core::hd_packs::HdDiskState::default();
+        }
+    }
+
+    pub(in crate::ui) fn persist(&self) {
+        if let Err(err) = save_preferences(&self.prefs) {
+            tracing::error!("Failed to save preferences: {err}");
+        }
+    }
+
+    pub(in crate::ui) fn refresh_palette(&mut self) {
+        self.palette = Palette::resolve(
+            self.prefs.theme_mode,
+            self.prefs.accent_mode,
+            self.prefs.corner_roundness,
+            self.artwork_accent,
+            self.background_handle.is_some(),
+        );
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        if matches!(message, Message::Noop) {
+            return Task::none();
+        }
+        if let Some(task) = self.handle_window_message(message.clone()) {
+            return task;
+        }
+        if let Some(task) = self.handle_settings_message(message.clone()) {
+            return task;
+        }
+        if let Some(task) = self.handle_launcher_message(message.clone()) {
+            return task;
+        }
+        if let Some(task) = self.handle_addons_mods_message(message) {
+            return task;
+        }
+        Task::none()
+    }
+
+    pub fn view(&self, _id: window::Id) -> Element<'_, Message> {
+        let p = self.palette;
+
+        let segmented_tabs = container(
+            row![
+                seg_tab("News", self.active_tab == Tab::News, Tab::News, p),
+                seg_tab("Tweaks", self.active_tab == Tab::Tweaks, Tab::Tweaks, p),
+                seg_tab("Addons", self.active_tab == Tab::Addons, Tab::Addons, p),
+                seg_tab("Mods", self.active_tab == Tab::Mods, Tab::Mods, p),
+                seg_tab(
+                    "Artworks",
+                    self.active_tab == Tab::Artworks,
+                    Tab::Artworks,
+                    p
+                ),
+                seg_tab("Theme", self.active_tab == Tab::Theme, Tab::Theme, p),
+            ]
+            .spacing(4)
+            .padding(4),
+        )
+        .style(theme::segmented_bar_style(p));
+
+        let locale_picker = row![
+            tabler_icon(icons::GLOBE, tokens::ICON_MD).color(p.text_secondary),
+            pick_list(
+                ClientLocale::ALL
+                    .iter()
+                    .map(|l| l.tag().to_string())
+                    .collect::<Vec<_>>(),
+                Some(self.prefs.locale.tag().to_string()),
+                |tag| {
+                    let loc = ClientLocale::ALL
+                        .iter()
+                        .copied()
+                        .find(|l| l.tag() == tag)
+                        .unwrap_or_default();
+                    Message::SelectLocale(loc)
+                },
+            )
+            .style(theme::cosmic_pick_list_style(p))
+            .menu_style(theme::cosmic_menu_style(p))
+            .text_size(tokens::FONT_CAPTION),
+        ]
+        .spacing(tokens::SPACE_XS)
+        .align_y(Alignment::Center);
+
+        let window_controls = row![
+            locale_picker,
+            circle_btn(icons::GEAR, p, Message::ToggleSettings(true)),
+            circle_btn(icons::MINIMIZE, p, Message::MinimizeWindow),
+            circle_btn(
+                if self.is_maximized {
+                    icons::RESTORE
+                } else {
+                    icons::MAXIMIZE
+                },
+                p,
+                Message::ToggleMaximizeWindow,
+            ),
+            circle_btn(icons::CLOSE, p, Message::CloseWindow),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center);
+
+        let title_font = Font::with_name(self.prefs.title_style.font_name());
+        let header_bar = mouse_area(
+            row![
+                row![
+                    crest_logo(p, self.prefs.logo_style, 60.0),
+                    outlined_header_title(title_font, p),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+                space::horizontal(),
+                segmented_tabs,
+                space::horizontal(),
+                window_controls,
+            ]
+            .align_y(Alignment::Center)
+            .padding([6, 0]),
+        )
+        .on_press(Message::DragWindow);
+
+        let center_content = render_tab_content(self, self.active_tab, p);
+
+        let primary_label = if self.prefs.client_dir.is_none() {
+            "Install"
+        } else {
+            "Play"
+        };
+
+        let status_block: Element<'_, Message> = if let Some(val) = self.progress {
+            column![
+                progress_bar(0.0..=1.0, val)
+                    .style(theme::cosmic_progress_bar_style(p))
+                    .length(280)
+                    .girth(6),
+                text(&self.status_line)
+                    .size(tokens::FONT_MICRO)
+                    .color(p.text_muted),
+            ]
+            .spacing(tokens::SPACE_XS)
+            .into()
+        } else {
+            let auth_row: Element<'_, Message> = if self.auth_state.is_signed_in() {
+                let label = if self.auth_state.eligible {
+                    "Signed in (Priority login)"
+                } else {
+                    "Signed in (Standard login)"
+                };
+                row![
+                    accent_text(label, tokens::FONT_BODY, p),
+                    button(
+                        text("Sign out")
+                            .size(tokens::FONT_CAPTION)
+                            .color(p.text_muted),
+                    )
+                    .style(theme::ghost_button_style(p))
+                    .padding([2, 6])
+                    .on_press(Message::SignOutPriority),
+                ]
+                .spacing(tokens::SPACE_SM)
+                .align_y(Alignment::Center)
+                .into()
+            } else {
+                button(
+                    row![
+                        tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_SM).color(p.accent_fg),
+                        accent_text("Sign in for priority login", tokens::FONT_BODY, p),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                )
+                .style(theme::ghost_button_style(p))
+                .padding([2, 4])
+                .on_press(Message::SignInPriority)
+                .into()
+            };
+            column![
+                auth_row,
+                text(&self.status_line)
+                    .size(tokens::FONT_MICRO)
+                    .color(p.text_muted)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            ]
+            .spacing(2)
+            .into()
+        };
+
+        let footer = row![
+            container(status_block).width(Length::Fill),
+            if self.busy {
+                button(text("Cancel").size(tokens::FONT_BODY))
+                    .style(theme::outlined_button_style(p))
+                    .padding([10, 18])
+                    .on_press(Message::CancelVerify)
+            } else {
+                button(text("Verify").size(tokens::FONT_BODY))
+                    .style(theme::outlined_button_style(p))
+                    .padding([10, 18])
+                    .on_press_maybe(
+                        (!self.busy && !self.game_running).then_some(Message::StartVerify),
+                    )
+            },
+            button(text(primary_label).size(tokens::FONT_TITLE))
+                .style(theme::primary_pill_btn_style(p))
+                .padding([12, 34])
+                .on_press_maybe((!self.busy && !self.game_running).then_some(Message::LaunchGame)),
+        ]
+        .spacing(tokens::SPACE_MD)
+        .align_y(Alignment::Center);
+
+        let foreground = container(
+            column![header_bar, center_content, footer]
+                .spacing(tokens::SPACE_LG)
+                .padding([10, 22])
+                .height(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(theme::window_shell_style(
+            p,
+            self.background_handle.is_some(),
+        ));
+
+        let base_view: Element<'_, Message> = if let Some(ref handle) = self.background_handle {
+            stack![
+                container(
+                    image(handle.clone())
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .content_fit(ContentFit::Cover),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .clip(true),
+                foreground,
+            ]
+            .into()
+        } else {
+            foreground.into()
+        };
+
+        if self.show_settings {
+            stack![base_view, resize_handles(), modals::settings::view(self, p)].into()
+        } else if self.show_hd_pack_config {
+            stack![base_view, resize_handles(), modals::hd_packs::view(self, p)].into()
+        } else if let Some(ref addon) = self.selected_addon {
+            stack![
+                base_view,
+                resize_handles(),
+                modals::addon_detail::view(addon, p)
+            ]
+            .into()
+        } else {
+            stack![base_view, resize_handles()].into()
+        }
+    }
+}
+
+fn header_title_block<'a>(font: Font, color: Color, pad: Padding) -> Element<'a, Message> {
+    container(
+        column![
+            text("OctoWoW").font(font).size(24).color(color),
+            text("Mysteries of Azeroth")
+                .font(font)
+                .size(20)
+                .color(color),
+        ]
+        .spacing(0)
+        .align_x(Alignment::Center),
+    )
+    .padding(pad)
+    .into()
+}
+
+fn outlined_header_title<'a>(font: Font, p: Palette) -> Element<'a, Message> {
+    let shadow_alpha = if p.is_dark { 0.65 } else { 0.24 };
+    let shadow_color = Color::from_rgba(0.0, 0.0, 0.0, shadow_alpha);
+    stack![
+        header_title_block(
+            font,
+            shadow_color,
+            Padding {
+                top: 1.5,
+                right: 0.0,
+                bottom: 0.0,
+                left: 1.0,
+            },
+        ),
+        header_title_block(
+            font,
+            p.accent_fg,
+            Padding {
+                top: 0.0,
+                right: 1.0,
+                bottom: 1.5,
+                left: 0.0,
+            },
+        ),
+    ]
+    .into()
+}

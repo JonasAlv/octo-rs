@@ -1,0 +1,145 @@
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session};
+use tokio::sync::Mutex;
+
+const CLIENT_TORRENT_URL: &str = "https://dl.octowow.st/download/client.torrent";
+
+static TORRENT_SESSION: OnceLock<Mutex<Option<Arc<Session>>>> = OnceLock::new();
+
+fn session_lock() -> &'static Mutex<Option<Arc<Session>>> {
+    TORRENT_SESSION.get_or_init(|| Mutex::new(None))
+}
+
+fn client_torrent_opts(client_dir: &Path) -> AddTorrentOptions {
+    AddTorrentOptions {
+        overwrite: true,
+        output_folder: Some(client_dir.to_string_lossy().into_owned()),
+        ..Default::default()
+    }
+}
+
+/// Downloads or verifies the OctoWoW client into `client_dir` via BitTorrent (`librqbit`).
+///
+/// Resumes partial downloads automatically by piece-hashing existing files on disk.
+pub async fn download_client_torrent<F>(
+    client_dir: &Path,
+    keep_seeding: bool,
+    cancel: Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<(u64, u64)>
+where
+    F: FnMut(u64, u64, &str, Option<String>) + Send,
+{
+    stop_seeding().await;
+    tokio::fs::create_dir_all(client_dir).await?;
+
+    tracing::info!(
+        "Starting BitTorrent client sync in {}",
+        client_dir.display()
+    );
+    let session = Session::new(client_dir.to_path_buf())
+        .await
+        .context("Failed to initialize librqbit session")?;
+
+    let handle = match session
+        .add_torrent(
+            AddTorrent::from_url(CLIENT_TORRENT_URL),
+            Some(client_torrent_opts(client_dir)),
+        )
+        .await
+        .context("Failed to fetch/add OctoWoW client torrent")?
+    {
+        AddTorrentResponse::Added(_, handle) | AddTorrentResponse::AlreadyManaged(_, handle) => {
+            handle
+        }
+        AddTorrentResponse::ListOnly(_) => bail!("Unexpected list-only torrent response"),
+    };
+
+    let (done_bytes, total_bytes) = loop {
+        if cancel.load(Ordering::Relaxed) {
+            session.stop().await;
+            bail!("Update cancelled");
+        }
+
+        let stats = handle.stats();
+        if let Some(err) = stats.error {
+            session.stop().await;
+            bail!("Torrent error: {err}");
+        }
+
+        let state_label = match stats.state {
+            librqbit::TorrentStatsState::Initializing { .. } => "Checking existing files...",
+            librqbit::TorrentStatsState::Live => "Downloading via BitTorrent...",
+            librqbit::TorrentStatsState::Paused => "Paused",
+            librqbit::TorrentStatsState::Error => "Torrent error",
+        };
+        let speed = stats.live.as_ref().map(|l| l.download_speed.to_string());
+        on_progress(stats.progress_bytes, stats.total_bytes, state_label, speed);
+
+        if stats.finished {
+            break (stats.progress_bytes, stats.total_bytes);
+        }
+
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+
+    if keep_seeding {
+        let mut guard = session_lock().lock().await;
+        *guard = Some(session);
+    } else {
+        session.stop().await;
+    }
+
+    tracing::info!("BitTorrent client sync complete ({done_bytes}/{total_bytes} bytes)");
+    Ok((done_bytes, total_bytes))
+}
+
+/// Starts (or resumes) BitTorrent verification + seeding for `client_dir` using `librqbit`.
+pub async fn start_seeding(client_dir: &Path) -> Result<()> {
+    let mut guard = session_lock().lock().await;
+    if guard.is_some() {
+        return Ok(());
+    }
+
+    tracing::info!(
+        "Starting librqbit seeding session in {}",
+        client_dir.display()
+    );
+    let session = Session::new(client_dir.to_path_buf())
+        .await
+        .context("Failed to initialize librqbit session")?;
+
+    match session
+        .add_torrent(
+            AddTorrent::from_url(CLIENT_TORRENT_URL),
+            Some(client_torrent_opts(client_dir)),
+        )
+        .await
+        .context("Failed to add OctoWoW client torrent")?
+    {
+        AddTorrentResponse::Added(id, handle) => {
+            tracing::info!("Torrent #{id} added/seeding: {:?}", handle.name());
+        }
+        AddTorrentResponse::AlreadyManaged(id, _) => {
+            tracing::info!("Torrent #{id} already managed");
+        }
+        AddTorrentResponse::ListOnly(_) => {}
+    }
+
+    *guard = Some(session);
+    Ok(())
+}
+
+/// Stops the active `librqbit` seeding session.
+pub async fn stop_seeding() {
+    let mut guard = session_lock().lock().await;
+    if let Some(session) = guard.take() {
+        session.stop().await;
+        tracing::info!("Stopped librqbit seeding session");
+    }
+}

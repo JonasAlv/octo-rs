@@ -1,0 +1,260 @@
+use std::sync::atomic::Ordering;
+
+use futures::SinkExt;
+use iced::{Task, window};
+
+use crate::config::is_valid_client_dir;
+use crate::core::{auth, launcher, news, updater};
+use crate::platform;
+use crate::ui::app::{Message, OctoApp};
+
+impl OctoApp {
+    pub(in crate::ui) fn handle_launcher_message(
+        &mut self,
+        message: Message,
+    ) -> Option<Task<Message>> {
+        match message {
+            Message::LoadNews => {
+                if self.announcements.is_empty() && self.patch_notes.is_empty() {
+                    self.news_loading = true;
+                }
+                Some(Task::perform(
+                    async {
+                        let (ann, patch) =
+                            tokio::try_join!(news::fetch_news(2), news::fetch_news(4))
+                                .map_err(|e| e.to_string())?;
+                        news::save_cached_news(&ann, &patch).await;
+                        Ok((ann, patch))
+                    },
+                    Message::NewsLoaded,
+                ))
+            }
+            Message::NewsLoaded(res) => {
+                self.news_loading = false;
+                match res {
+                    Ok((ann, patch)) => {
+                        self.announcements = ann;
+                        self.patch_notes = patch;
+                    }
+                    Err(err) => self.status_line = format!("News fetch error: {err}"),
+                }
+                Some(Task::none())
+            }
+            Message::OpenUrl(url) => {
+                let _ = open::that_detached(url);
+                Some(Task::none())
+            }
+            Message::SignInPriority => {
+                self.status_line = "Complete sign-in in your browser...".to_string();
+                Some(Task::perform(
+                    async { auth::sign_in_via_browser().await.map_err(|e| e.to_string()) },
+                    Message::SignInCompleted,
+                ))
+            }
+            Message::SignInCompleted(res) => {
+                match res {
+                    Ok(state) => {
+                        self.status_line = if state.eligible {
+                            "Signed in — priority login enabled.".to_string()
+                        } else {
+                            "Signed in (account uses standard login route).".to_string()
+                        };
+                        self.auth_state = state;
+                    }
+                    Err(err) => {
+                        self.status_line = format!("Sign-in failed: {err}");
+                    }
+                }
+                Some(Task::none())
+            }
+            Message::SignOutPriority => {
+                match auth::sign_out() {
+                    Ok(empty) => {
+                        self.auth_state = empty;
+                        self.status_line = "Signed out of priority login.".to_string();
+                    }
+                    Err(err) => self.status_line = format!("Sign-out failed: {err}"),
+                }
+                Some(Task::none())
+            }
+            Message::StartVerify => {
+                let Some(dir) = self.prefs.client_dir.clone() else {
+                    return Some(self.update(Message::PickClientDir));
+                };
+                self.busy = true;
+                self.progress = Some(0.0);
+                self.cancel_flag.store(false, Ordering::Relaxed);
+                let cancel = self.cancel_flag.clone();
+                let version = self
+                    .prefs
+                    .version
+                    .clone()
+                    .unwrap_or_else(|| "latest".to_string());
+                let use_torrent = self.prefs.use_torrent_download;
+                let keep_seeding = self.prefs.share_downloads;
+                self.status_line = if use_torrent {
+                    "Starting BitTorrent client sync...".to_string()
+                } else {
+                    "Verifying client files (HTTPS)...".to_string()
+                };
+                Some(Task::stream(iced::stream::channel(
+                    32,
+                    move |mut output: futures::channel::mpsc::Sender<Message>| async move {
+                        let res = updater::verify_and_update(
+                            std::path::Path::new(&dir),
+                            &version,
+                            use_torrent,
+                            keep_seeding,
+                            cancel,
+                            |p| {
+                                let _ = output.try_send(Message::VerifyProgress(p));
+                            },
+                        )
+                        .await
+                        .map_err(|e| e.to_string());
+                        let _ = output.send(Message::VerifyFinished(res)).await;
+                    },
+                )))
+            }
+            Message::VerifyProgress(p) => {
+                if p.bytes_total > 0 {
+                    let ratio = (p.bytes_done as f32 / p.bytes_total as f32).clamp(0.0, 1.0);
+                    self.progress = Some(ratio);
+                    let pct = ratio * 100.0;
+                    let done_mb = p.bytes_done as f64 / (1024.0 * 1024.0);
+                    let total_mb = p.bytes_total as f64 / (1024.0 * 1024.0);
+                    self.status_line = match p.speed {
+                        Some(ref spd) => format!(
+                            "{} {pct:.1}% ({done_mb:.1} / {total_mb:.1} MB) • {spd}",
+                            p.current_file
+                        ),
+                        None => format!(
+                            "{} {pct:.1}% ({done_mb:.1} / {total_mb:.1} MB)",
+                            p.current_file
+                        ),
+                    };
+                } else if p.files_total > 0 {
+                    self.progress =
+                        Some((p.files_done as f32 / p.files_total as f32).clamp(0.0, 1.0));
+                    self.status_line =
+                        format!("{} ({}/{})", p.current_file, p.files_done, p.files_total);
+                } else {
+                    self.status_line = p.current_file;
+                }
+                Some(Task::none())
+            }
+            Message::CancelVerify => {
+                self.cancel_flag.store(true, Ordering::Relaxed);
+                self.status_line = "Cancelling update...".to_string();
+                Some(Task::none())
+            }
+            Message::VerifyFinished(res) => {
+                self.busy = false;
+                self.progress = None;
+                match res {
+                    Ok((done_bytes, _total_bytes)) => {
+                        let mb = done_bytes as f64 / (1024.0 * 1024.0);
+                        if self.prefs.use_torrent_download && self.prefs.share_downloads {
+                            self.status_line =
+                                format!("Client verified ({mb:.1} MB) — seeding via BitTorrent.");
+                        } else {
+                            self.status_line = format!("Client verified ({mb:.1} MB).");
+                        }
+                    }
+                    Err(err) => self.status_line = format!("Verify failed: {err}"),
+                }
+                Some(Task::none())
+            }
+            Message::SeedingStarted(res) => {
+                match res {
+                    Ok(()) => {
+                        self.status_line = "Seeding client via BitTorrent (P2P).".to_string();
+                    }
+                    Err(err) => {
+                        tracing::warn!("Seeding start failed: {err}");
+                        self.status_line = format!("Seeding failed: {err}");
+                    }
+                }
+                Some(Task::none())
+            }
+            Message::SeedingStopped => {
+                self.status_line = "P2P seeding stopped.".to_string();
+                Some(Task::none())
+            }
+            Message::LaunchGame => {
+                let Some(dir) = self.prefs.client_dir.as_deref() else {
+                    return Some(self.update(Message::PickClientDirForInstall));
+                };
+                if !is_valid_client_dir(std::path::Path::new(dir)) {
+                    self.status_line =
+                        "Client files missing or incomplete — click Verify to repair.".to_string();
+                    return Some(Task::none());
+                }
+                self.busy = true;
+                self.status_line = "Patching and launching WoW...".to_string();
+                let prefs = self.prefs.clone();
+                Some(Task::perform(
+                    async move {
+                        launcher::start_game(&prefs)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::GameLaunched,
+                ))
+            }
+            Message::GameLaunched(res) => {
+                self.busy = false;
+                match res {
+                    Ok(()) => {
+                        self.game_running = true;
+                        self.last_game_launch = Some(std::time::Instant::now());
+                        self.status_line = "Game is running.".to_string();
+                        if self.prefs.exit_on_launch {
+                            return Some(iced::exit());
+                        }
+                        if self.prefs.minimize_to_tray_on_play && self.tray.is_some() {
+                            return Some(window::oldest().map(Message::WindowHideToTrayReady));
+                        }
+                    }
+                    Err(err) => self.status_line = format!("Launch failed: {err}"),
+                }
+                Some(Task::none())
+            }
+            Message::PollGameStatus => Some(Task::perform(
+                async {
+                    tokio::task::spawn_blocking(platform::is_game_running)
+                        .await
+                        .unwrap_or(false)
+                },
+                Message::GameStatusChecked,
+            )),
+            Message::GameStatusChecked(running) => {
+                if running {
+                    self.last_game_launch = None;
+                    if !self.game_running {
+                        self.game_running = true;
+                        if !self.busy {
+                            self.status_line = "Game is running.".to_string();
+                        }
+                    }
+                } else if self.game_running {
+                    let in_launch_grace = self
+                        .last_game_launch
+                        .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(15));
+                    if !in_launch_grace {
+                        self.game_running = false;
+                        self.last_game_launch = None;
+                        if self.status_line == "Game is running." {
+                            self.status_line = "Ready.".to_string();
+                        }
+                        if self.window_hidden || self.main_window.is_none() {
+                            return Some(Task::done(Message::WindowShowReady));
+                        }
+                    }
+                }
+                Some(Task::none())
+            }
+            _ => None,
+        }
+    }
+}
