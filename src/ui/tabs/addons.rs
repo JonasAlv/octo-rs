@@ -2,7 +2,7 @@ use iced::widget::{button, column, container, row, scrollable, space, text, text
 use iced::{Alignment, Element, Length};
 
 use crate::core::addons::AddonInfo;
-use crate::ui::app::{AddonTab, Message, OctoApp, RECOMMENDED_ADDONS};
+use crate::ui::app::{AddonTab, Message, OctoApp};
 use crate::ui::theme::{self, Palette, icons, tabler_icon};
 use crate::ui::tokens;
 use crate::ui::widgets::accent_text;
@@ -53,7 +53,7 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
 
     let q = app.addon_search.trim().to_ascii_lowercase();
     let matches = |a: &&AddonInfo| q.is_empty() || a.name.to_ascii_lowercase().contains(&q);
-    let is_rec = |a: &AddonInfo| RECOMMENDED_ADDONS.iter().any(|r| a.name.contains(r));
+    let is_rec = |a: &AddonInfo| app.recommended_addons.iter().any(|r| a.name.contains(r));
 
     let visible_addons: Vec<&AddonInfo> = app
         .addons
@@ -146,6 +146,16 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
         )
         .style(theme::ghost_button_style(p))
         .on_press(Message::ToggleCustomAddonForm),
+        button(
+            row![
+                tabler_icon(icons::LINK_EXTERNAL, 14).color(p.text_secondary),
+                text("Catalogs").size(12).color(p.text_secondary),
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center)
+        )
+        .style(theme::ghost_button_style(p))
+        .on_press(Message::OpenCatalogsDir),
         space::horizontal(),
         text(format!("{visible_count} addons"))
             .size(12)

@@ -10,13 +10,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-use crate::config::resolve_path_ci;
+use crate::config::{SERVER, resolve_path_ci};
 
-pub const HD_INDEX_URL: &str = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/index.html";
-pub const HD_README_URL: &str = "https://github.com/fmustafayaman/OctoWoW-HD-Switch#readme";
-const HD_MANIFEST_URL: &str =
-    "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/latest/download/manifest-v3.json";
-const HD_SWITCH_ZIP_URL: &str = "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/download/v1.2.7/OctoWoW-HD-Switch-v1.2.7.zip";
 const HD_CACHE_TTL_SECS: u64 = 6 * 3600;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,7 +103,11 @@ pub async fn fetch_latest_hd_manifest() -> Option<String> {
         .timeout(Duration::from_secs(10))
         .build()
         .ok()?;
-    let resp = client.get(HD_MANIFEST_URL).send().await.ok()?;
+    let resp = client
+        .get(&SERVER.endpoints.hd_manifest_url)
+        .send()
+        .await
+        .ok()?;
     if !resp.status().is_success() {
         return (!cached.release.is_empty()).then_some(cached.release);
     }
@@ -141,25 +140,41 @@ pub async fn fetch_latest_hd_manifest() -> Option<String> {
     Some(release)
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HdPackFile {
-    pub label: &'static str,
-    pub install_as: &'static str,
-    pub size_label: &'static str,
-    pub url: &'static str,
-    pub sha256: &'static str,
+    pub label: String,
+    pub install_as: String,
+    #[serde(default)]
+    pub size_label: String,
+    pub url: String,
+    #[serde(default)]
+    pub sha256: String,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HdPackDef {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub version: &'static str,
-    pub size_label: &'static str,
-    pub description: &'static str,
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub size_label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
     pub recommended: bool,
+    #[serde(default)]
     pub includes_hd_switch: bool,
-    pub files: &'static [HdPackFile],
+    #[serde(default)]
+    pub requires_vanilla_helpers: bool,
+    #[serde(default)]
+    pub replaces: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<HdPackFile>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(skip)]
+    pub is_custom: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -171,304 +186,15 @@ pub struct HdPackProgress {
     pub fraction: f32,
 }
 
-const PATCH_A: HdPackFile = HdPackFile {
-    label: "Player Characters & NPCs",
-    install_as: "patch-A.mpq",
-    size_label: "1.75 GB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-A.mpq",
-    sha256: "d20a2480d322339fc8319d3a6922a895a189c7a9d6a39134d44731cc9e8927bb",
-};
-const PATCH_B: HdPackFile = HdPackFile {
-    label: "Buildings",
-    install_as: "patch-B.mpq",
-    size_label: "1.61 GB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-B.mpq",
-    sha256: "82758e1b95eb8fabd5defe7de35ae9babb1102e9d4bbf740dcdcbfd9a2fe1d01",
-};
-const PATCH_C: HdPackFile = HdPackFile {
-    label: "Creatures & Druid Forms",
-    install_as: "patch-C.mpq",
-    size_label: "2.08 GB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-C.mpq",
-    sha256: "74557dfc1e82da9b66525a925ff49d36029b1a5612391e529e42c4d7ad0db48b",
-};
-const PATCH_D: HdPackFile = HdPackFile {
-    label: "Doodads",
-    install_as: "patch-D.mpq",
-    size_label: "1.65 GB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-D.mpq",
-    sha256: "ab46954bf0bbf0fa83ad0b0a3ab56f4392860b2d526b3275ba584ace420e5b06",
-};
-const PATCH_E: HdPackFile = HdPackFile {
-    label: "Environment",
-    install_as: "patch-E.mpq",
-    size_label: "686.3 MB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-E.mpq",
-    sha256: "7944a61ce1a3bd66a46a2eb05ab94ae99887d494092fa8ade0e5b79b66c2855d",
-};
-const PATCH_F: HdPackFile = HdPackFile {
-    label: "Slimmer Female Models (Little Extra Less)",
-    install_as: "Patch-F.mpq",
-    size_label: "53.4 MB",
-    url: "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-F.mpq",
-    sha256: "6d63eee2f45794580be33b007d598abf8ae1acca4660eef5f98984db03a67cbd",
-};
-const PATCH_G: HdPackFile = HdPackFile {
-    label: "Gear & Weapons",
-    install_as: "patch-G.mpq",
-    size_label: "738.7 MB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-G.mpq",
-    sha256: "6100c54ac0e8729f76d3f276881789175c6cd2899107d6fa3a6e4d0d66937df",
-};
-const PATCH_H: HdPackFile = HdPackFile {
-    label: "OctoWoW HD Fixes",
-    install_as: "Patch-H.mpq",
-    size_label: "29.0 MB",
-    url: "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-H.mpq",
-    sha256: "62ea1916602d9b87c9beb3ea1a35ff027193275ebde973a8ffa09694907cb224",
-};
-const PATCH_I: HdPackFile = HdPackFile {
-    label: "Interface",
-    install_as: "patch-I.mpq",
-    size_label: "154.6 MB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-I.mpq",
-    sha256: "16f7e45adbcff14dd635d30fc058ce4dca4ea832c66a41aeedc284506870bbd3",
-};
-const PATCH_M: HdPackFile = HdPackFile {
-    label: "Maps & Loading Screens",
-    install_as: "patch-M.mpq",
-    size_label: "418.2 MB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-M.mpq",
-    sha256: "088652f39568d9a891679f67c142f35186c483b3ed9984faaf78f8d59c40aabf",
-};
-const PATCH_O: HdPackFile = HdPackFile {
-    label: "Twow Raid Visuals",
-    install_as: "patch-O.mpq",
-    size_label: "8.9 MB",
-    url: "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/patch-O.mpq",
-    sha256: "6f1f88d688247c1221af478a38651ffd6df8d66c4493ec82824e632f3ac64278",
-};
-const PATCH_P: HdPackFile = HdPackFile {
-    label: "Spell Particle Effects",
-    install_as: "patch-P.mpq",
-    size_label: "6.9 MB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-P.mpq",
-    sha256: "7d0f4d22362bc0923f1802980f0c18e09964a2021c79ea604dbdc6d51b550399",
-};
-const PATCH_S: HdPackFile = HdPackFile {
-    label: "Sounds & Music",
-    install_as: "patch-S.mpq",
-    size_label: "250.6 MB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-S.mpq",
-    sha256: "328d683683eea6d4237b6c5a86abc0a2049fbf9fe4a05ced8901b9d9e28d5bc5",
-};
-const PATCH_T: HdPackFile = HdPackFile {
-    label: "HD Character Textures & Gear (Standard)",
-    install_as: "patch-T.mpq",
-    size_label: "516.9 MB",
-    url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/extras/patch-T.mpq",
-    sha256: "7a0e46eb84df229bfff2b36f481a08ee62f0f30091fa07e0558ccee0b366c3f4",
-};
-const PATCH_Z: HdPackFile = HdPackFile {
-    label: "Merged Game Tables (DBC)",
-    install_as: "patch-Z.mpq",
-    size_label: "281 KB",
-    url: "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/patch-Z.mpq",
-    sha256: "505b6fadbbdcde4df0bc04077148eee3ac240798a599095f5c584f0df379db83",
-};
-
-const CORE_HD_FILES: &[HdPackFile] = &[PATCH_A, PATCH_C, PATCH_T, PATCH_H, PATCH_Z];
-const LITTLE_EXTRA_LESS_FILES: &[HdPackFile] = &[PATCH_F];
-const WORLD_HD_FILES: &[HdPackFile] = &[PATCH_B, PATCH_D, PATCH_E];
-const GEAR_HD_FILES: &[HdPackFile] = &[PATCH_G];
-const UI_MAPS_HD_FILES: &[HdPackFile] = &[PATCH_I, PATCH_M];
-const EFFECTS_HD_FILES: &[HdPackFile] = &[PATCH_P, PATCH_O];
-const AUDIO_HD_FILES: &[HdPackFile] = &[PATCH_S];
-
-const ULTRA_HD_FILES: &[HdPackFile] = &[
-    HdPackFile {
-        label: "Ultra-base Character & Gear Textures",
-        install_as: "patch-T.mpq",
-        size_label: "476.2 MB",
-        url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-T.mpq",
-        sha256: "f18553b0e1318b3d3e58c52c24f839bd43a39f86d2798a312256e6c066ece05d",
-    },
-    HdPackFile {
-        label: "Ultra HD 4x Character & Armor Textures",
-        install_as: "patch-U.mpq",
-        size_label: "1.66 GB",
-        url: "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-U.mpq",
-        sha256: "b768b829d6042dae6928fd95c41704907fe2ce4c952b54b9e8350b37c0537215",
-    },
-    HdPackFile {
-        label: "Ultra HD Fixes (Goblin Faces)",
-        install_as: "Patch-V.mpq",
-        size_label: "15 KB",
-        url: "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-V.mpq",
-        sha256: "7408cb6f7cbe76e755737c97cdcacc28b6be6fb153ec2ddf95f7bd4a187d061f",
-    },
-];
-
-const LITTLE_EXTRA_FILES: &[HdPackFile] = &[HdPackFile {
-    label: "Little Extra Female Models",
-    install_as: "Patch-X.mpq",
-    size_label: "49.3 MB",
-    url: "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-X.mpq",
-    sha256: "c5b106ac8ef62e0c2f010cb19393a438f46a1cee5b70a5354973c4e3fda95fb6",
-}];
-
-const BIKINI_ARMOR_FILES: &[HdPackFile] = &[HdPackFile {
-    label: "Bikini Armor 4x Textures",
-    install_as: "Patch-W.mpq",
-    size_label: "10.0 MB",
-    url: "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-W.mpq",
-    sha256: "8a6d643851ce5fc0f4fc6526e34bd9596b6be21862a1cd6c8faf44a83012508a",
-}];
-
-const NUDE_SKINS_FILES: &[HdPackFile] = &[HdPackFile {
-    label: "Nude Skins (18+)",
-    install_as: "Patch-Y.mpq",
-    size_label: "47.9 MB",
-    url: "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-Y.mpq",
-    sha256: "03df0aef824fc71c9d9bd7196f90d906807f5d59a738fae0550111f368f55b82",
-}];
-
-pub const ALL_INDIVIDUAL_FILES: &[HdPackFile] = &[
-    PATCH_A,
-    PATCH_C,
-    PATCH_T,
-    PATCH_F,
-    PATCH_H,
-    PATCH_Z,
-    PATCH_B,
-    PATCH_D,
-    PATCH_E,
-    PATCH_G,
-    PATCH_I,
-    PATCH_M,
-    PATCH_O,
-    PATCH_P,
-    PATCH_S,
-    ULTRA_HD_FILES[0],
-    ULTRA_HD_FILES[1],
-    ULTRA_HD_FILES[2],
-    LITTLE_EXTRA_FILES[0],
-    BIKINI_ARMOR_FILES[0],
-    NUDE_SKINS_FILES[0],
-];
-
-pub const HD_PACKS: &[HdPackDef] = &[
-    HdPackDef {
-        id: "octowow-hd-core",
-        name: "OctoWoW HD Core (Characters & Creatures)",
-        version: "v1.2.7",
-        size_label: "5 files · 4.4 GB",
-        description: "Recommended base: HD character models, creatures/druid forms, textures, defect fixes, merged tables, and HDSwitch.",
-        recommended: true,
-        includes_hd_switch: true,
-        files: CORE_HD_FILES,
-    },
-    HdPackDef {
-        id: "hd-world",
-        name: "HD World & Environment",
-        version: "v1.2.7",
-        size_label: "3 files · 3.9 GB",
-        description: "Project Reforged buildings, doodads, and environment textures (patch-B, D, E).",
-        recommended: false,
-        includes_hd_switch: false,
-        files: WORLD_HD_FILES,
-    },
-    HdPackDef {
-        id: "hd-gear",
-        name: "HD Gear & Weapons",
-        version: "v1.2.7",
-        size_label: "1 file · 738.7 MB",
-        description: "Project Reforged high-resolution armor and weapon models/textures (patch-G).",
-        recommended: false,
-        includes_hd_switch: false,
-        files: GEAR_HD_FILES,
-    },
-    HdPackDef {
-        id: "hd-ui-maps",
-        name: "HD Interface & Maps",
-        version: "v1.2.7",
-        size_label: "2 files · 572.8 MB",
-        description: "Updated UI elements, world maps, and loading screens (patch-I, M).",
-        recommended: false,
-        includes_hd_switch: false,
-        files: UI_MAPS_HD_FILES,
-    },
-    HdPackDef {
-        id: "hd-effects",
-        name: "HD Spell & Raid Visuals",
-        version: "v1.2.7",
-        size_label: "2 files · 15.8 MB",
-        description: "Updated spell particle effects and Twow Raid Visuals with OctoWoW spell tables (patch-P, O).",
-        recommended: false,
-        includes_hd_switch: false,
-        files: EFFECTS_HD_FILES,
-    },
-    HdPackDef {
-        id: "hd-audio",
-        name: "HD Sounds & Music",
-        version: "v1.2.7",
-        size_label: "1 file · 250.6 MB",
-        description: "Project Reforged updated sound effects and music (patch-S.mpq), toggleable independently of visual packs.",
-        recommended: false,
-        includes_hd_switch: false,
-        files: AUDIO_HD_FILES,
-    },
-    HdPackDef {
-        id: "ultra-hd",
-        name: "Ultra HD",
-        version: "v1.2.7",
-        size_label: "3 files · 2.1 GB",
-        description: "Project Reforged 4x character and armor textures (replaces standard T with Ultra-base T; needs more VRAM).",
-        recommended: false,
-        includes_hd_switch: false,
-        files: ULTRA_HD_FILES,
-    },
-    HdPackDef {
-        id: "little-extra-less",
-        name: "Little Extra Less",
-        version: "v1.2.7",
-        size_label: "1 file · 53.4 MB",
-        description: "Slimmer A Little Extra Less female body models for Night Elf, Human, Troll, and High Elf women (Patch-F).",
-        recommended: false,
-        includes_hd_switch: false,
-        files: LITTLE_EXTRA_LESS_FILES,
-    },
-    HdPackDef {
-        id: "little-extra",
-        name: "Little Extra",
-        version: "v1.2.7",
-        size_label: "1 file · 49.3 MB",
-        description: "Original A Little Extra female body models for Night Elf, Human, Troll, and High Elf women (Patch-X).",
-        recommended: false,
-        includes_hd_switch: false,
-        files: LITTLE_EXTRA_FILES,
-    },
-    HdPackDef {
-        id: "bikini-armor",
-        name: "Bikini armor",
-        version: "v1.2.7",
-        size_label: "1 file · 10.0 MB",
-        description: "Revealing 4x versions of chest and leg armor textures (mostly female, plus a few unisex pieces).",
-        recommended: false,
-        includes_hd_switch: false,
-        files: BIKINI_ARMOR_FILES,
-    },
-    HdPackDef {
-        id: "nude-skins",
-        name: "Nude skins (18+)",
-        version: "v1.2.7",
-        size_label: "1 file · 47.9 MB",
-        description: "4x nude skins for Night Elf, Human, Troll, and High Elf women.",
-        recommended: false,
-        includes_hd_switch: false,
-        files: NUDE_SKINS_FILES,
-    },
-];
+pub fn derive_individual_files(packs: &[HdPackDef]) -> Vec<HdPackFile> {
+    let mut out = Vec::new();
+    for pack in packs {
+        for file in &pack.files {
+            out.push(file.clone());
+        }
+    }
+    out
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct HdDiskState {
@@ -513,7 +239,9 @@ impl HdDiskState {
         if pack.id == "ultra-hd" {
             return self.is_file_active("patch-U.mpq") && self.is_file_active("Patch-V.mpq");
         }
-        pack.files.iter().all(|f| self.is_file_active(f.install_as))
+        pack.files
+            .iter()
+            .all(|f| self.is_file_active(&f.install_as))
     }
 
     pub fn is_pack_on_disk(&self, pack: &HdPackDef) -> bool {
@@ -522,7 +250,7 @@ impl HdDiskState {
         }
         pack.files
             .iter()
-            .any(|f| self.is_file_on_disk(f.install_as))
+            .any(|f| self.is_file_on_disk(&f.install_as))
     }
 }
 
@@ -569,12 +297,12 @@ fn resolve_file_source<'a>(
     let asset_key = if file_def.install_as == "patch-T.mpq" && file_def.label.contains("Ultra") {
         "patch-T-ultra.mpq"
     } else {
-        file_def.install_as
+        file_def.install_as.as_str()
     };
     if let Some(entry) = cache.files.get(asset_key) {
         (entry.url.as_str(), entry.sha256.as_str())
     } else {
-        (file_def.url, file_def.sha256)
+        (file_def.url.as_str(), file_def.sha256.as_str())
     }
 }
 
@@ -597,18 +325,18 @@ where
     if cancel.load(Ordering::Relaxed) {
         bail!("HD pack install cancelled");
     }
-    let dest = data_dir.join(file_def.install_as);
+    let dest = data_dir.join(&file_def.install_as);
     let disabled_name = format!("{}.disabled", file_def.install_as);
     let parked = resolve_path_ci(client_dir, &["Data", &disabled_name]);
-    let existing = resolve_path_ci(client_dir, &["Data", file_def.install_as]);
+    let existing = resolve_path_ci(client_dir, &["Data", &file_def.install_as]);
 
     // Unpark `.mpq.disabled` immediately if it exists and active doesn't
     if parked.is_file() && !existing.is_file() {
         tokio::fs::rename(&parked, &dest).await?;
     }
 
-    let current = resolve_path_ci(client_dir, &["Data", file_def.install_as]);
-    if current.is_file() {
+    let current = resolve_path_ci(client_dir, &["Data", &file_def.install_as]);
+    if current.is_file() && !expected_sha256.is_empty() {
         let check_path = current.clone();
         let expected = expected_sha256.to_string();
         let hash_ok = tokio::task::spawn_blocking(move || file_sha256(&check_path))
@@ -718,13 +446,22 @@ fn is_ultra_active(client_dir: &Path) -> bool {
 async fn prepare_patch_t_for_pack(
     client_dir: &Path,
     data_dir: &Path,
-    pack_id: &str,
+    pack: &HdPackDef,
     cache: &HdManifestCache,
 ) -> Result<()> {
-    if pack_id == "ultra-hd" {
+    if pack
+        .replaces
+        .iter()
+        .any(|r| r.eq_ignore_ascii_case("patch-T.mpq"))
+    {
         let active_t = resolve_path_ci(client_dir, &["Data", "patch-T.mpq"]);
-        let (_, ultra_sha) = resolve_file_source(cache, &ULTRA_HD_FILES[0]);
-        if active_t.is_file() {
+        let ultra_sha = pack
+            .files
+            .iter()
+            .find(|f| f.install_as.eq_ignore_ascii_case("patch-T.mpq"))
+            .map(|f| resolve_file_source(cache, f).1)
+            .unwrap_or("");
+        if active_t.is_file() && !ultra_sha.is_empty() {
             let check_path = active_t.clone();
             let expected = ultra_sha.to_string();
             let is_already_ultra = tokio::task::spawn_blocking(move || file_sha256(&check_path))
@@ -740,7 +477,7 @@ async fn prepare_patch_t_for_pack(
         if parked_ultra.is_file() && !current_t.is_file() {
             let _ = tokio::fs::rename(&parked_ultra, data_dir.join("patch-T.mpq")).await;
         }
-    } else if pack_id == "octowow-hd-core" && !is_ultra_active(client_dir) {
+    } else if pack.id == "octowow-hd-core" && !is_ultra_active(client_dir) {
         let parked_std = resolve_path_ci(client_dir, &["Data", PATCH_T_STANDARD_BACKUP]);
         let current_t = resolve_path_ci(client_dir, &["Data", "patch-T.mpq"]);
         if parked_std.is_file() && !current_t.is_file() {
@@ -756,11 +493,11 @@ async fn ensure_vanilla_helpers_enabled(client_dir: &Path) -> Result<()> {
         crate::core::mods::set_dll_enabled(client_dir, "VanillaHelpers.dll", true)?;
         return Ok(());
     }
-    if let Some(def) = crate::core::mods::BUILTIN_MODS
-        .iter()
+    if let Some(def) = crate::core::catalogs::load_mods_catalog()
+        .into_iter()
         .find(|m| m.id == "vanillaHelpers")
     {
-        crate::core::mods::install_mod(client_dir, def).await?;
+        crate::core::mods::install_mod(client_dir, &def).await?;
     }
     Ok(())
 }
@@ -781,17 +518,17 @@ where
         .user_agent("octo-rs/0.1")
         .build()?;
     let cache = load_hd_cache_file();
-    prepare_patch_t_for_pack(client_dir, &data_dir, pack.id, &cache).await?;
+    prepare_patch_t_for_pack(client_dir, &data_dir, pack, &cache).await?;
 
     let files_to_sync: Vec<HdPackFile> = pack
         .files
         .iter()
-        .copied()
         .filter(|f| {
             !(pack.id == "octowow-hd-core"
                 && f.install_as.eq_ignore_ascii_case("patch-T.mpq")
                 && is_ultra_active(client_dir))
         })
+        .cloned()
         .collect();
     let total_files = files_to_sync.len();
 
@@ -808,7 +545,7 @@ where
         .map(|(idx, file_def)| {
             let ctx = &ctx;
             let progress_state = &progress_state;
-            let pack_name = pack.name;
+            let pack_name = pack.name.as_str();
             async move {
                 ensure_single_file(ctx, &file_def, |file_frac| {
                     if let Ok(mut guard) = progress_state.lock() {
@@ -818,7 +555,7 @@ where
                         let overall = sum / total_files.max(1) as f32;
                         (guard.1)(HdPackProgress {
                             pack_name: pack_name.to_string(),
-                            file_name: file_def.install_as.to_string(),
+                            file_name: file_def.install_as.clone(),
                             file_idx: done.min(total_files),
                             file_total: total_files,
                             fraction: overall.clamp(0.0, 1.0),
@@ -836,14 +573,14 @@ where
 
     if pack.includes_hd_switch {
         let zip_url = if cache.switch_zip_url.is_empty() {
-            HD_SWITCH_ZIP_URL
+            SERVER.endpoints.hd_switch_zip_url.as_str()
         } else {
             cache.switch_zip_url.as_str()
         };
         install_hd_switch(client_dir, &client, zip_url).await?;
     }
 
-    if pack.includes_hd_switch || pack.id == "ultra-hd" {
+    if pack.requires_vanilla_helpers {
         ensure_vanilla_helpers_enabled(client_dir).await?;
     }
 
@@ -977,14 +714,14 @@ pub fn disable_pack(client_dir: &Path, pack: &HdPackDef) -> Result<()> {
         return Ok(());
     }
     let ultra_on = is_ultra_active(client_dir);
-    for file_def in pack.files {
+    for file_def in &pack.files {
         if pack.id == "octowow-hd-core"
             && ultra_on
             && file_def.install_as.eq_ignore_ascii_case("patch-T.mpq")
         {
             continue;
         }
-        disable_single_file(client_dir, file_def.install_as)?;
+        disable_single_file(client_dir, &file_def.install_as)?;
     }
     if pack.includes_hd_switch {
         let _ = crate::core::mods::set_dll_enabled(client_dir, "HDToggle.dll", false);
@@ -1010,15 +747,22 @@ pub fn delete_pack(client_dir: &Path, pack: &HdPackDef) -> Result<()> {
             std::fs::rename(&parked_std, data_dir.join("patch-T.mpq"))?;
         } else if active_t.is_file() {
             let cache = load_hd_cache_file();
-            let (_, ultra_sha) = resolve_file_source(&cache, &ULTRA_HD_FILES[0]);
-            if file_sha256(&active_t).is_ok_and(|h| h.eq_ignore_ascii_case(ultra_sha)) {
+            let ultra_sha = pack
+                .files
+                .iter()
+                .find(|f| f.install_as.eq_ignore_ascii_case("patch-T.mpq"))
+                .map(|f| resolve_file_source(&cache, f).1)
+                .unwrap_or("");
+            if !ultra_sha.is_empty()
+                && file_sha256(&active_t).is_ok_and(|h| h.eq_ignore_ascii_case(ultra_sha))
+            {
                 std::fs::remove_file(&active_t)?;
             }
         }
         return Ok(());
     }
     let ultra_on = is_ultra_active(client_dir);
-    for file_def in pack.files {
+    for file_def in &pack.files {
         if pack.id == "octowow-hd-core"
             && ultra_on
             && file_def.install_as.eq_ignore_ascii_case("patch-T.mpq")
@@ -1029,7 +773,7 @@ pub fn delete_pack(client_dir: &Path, pack: &HdPackDef) -> Result<()> {
             }
             continue;
         }
-        delete_single_file(client_dir, file_def.install_as)?;
+        delete_single_file(client_dir, &file_def.install_as)?;
     }
     if pack.includes_hd_switch {
         let _ = crate::core::mods::set_dll_enabled(client_dir, "HDToggle.dll", false);

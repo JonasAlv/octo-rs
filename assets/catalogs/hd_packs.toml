@@ -1,0 +1,228 @@
+[[packs]]
+id = "octowow-hd-core"
+name = "OctoWoW HD Core (Characters & Creatures)"
+version = "v1.2.7"
+size_label = "5 files · 4.4 GB"
+description = "Recommended base: HD character models, creatures/druid forms, textures, defect fixes, merged tables, and HDSwitch."
+recommended = true
+includes_hd_switch = true
+requires_vanilla_helpers = true
+
+[[packs.files]]
+label = "Player Characters & NPCs"
+install_as = "patch-A.mpq"
+size_label = "1.75 GB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-A.mpq"
+sha256 = "d20a2480d322339fc8319d3a6922a895a189c7a9d6a39134d44731cc9e8927bb"
+
+[[packs.files]]
+label = "Creatures & Druid Forms"
+install_as = "patch-C.mpq"
+size_label = "2.08 GB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-C.mpq"
+sha256 = "74557dfc1e82da9b66525a925ff49d36029b1a5612391e529e42c4d7ad0db48b"
+
+[[packs.files]]
+label = "HD Character Textures & Gear (Standard)"
+install_as = "patch-T.mpq"
+size_label = "516.9 MB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/extras/patch-T.mpq"
+sha256 = "7a0e46eb84df229bfff2b36f481a08ee62f0f30091fa07e0558ccee0b366c3f4"
+
+[[packs.files]]
+label = "OctoWoW HD Fixes"
+install_as = "Patch-H.mpq"
+size_label = "29.0 MB"
+url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-H.mpq"
+sha256 = "62ea1916602d9b87c9beb3ea1a35ff027193275ebde973a8ffa09694907cb224"
+
+[[packs.files]]
+label = "Merged Game Tables (DBC)"
+install_as = "patch-Z.mpq"
+size_label = "281 KB"
+url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/patch-Z.mpq"
+sha256 = "505b6fadbbdcde4df0bc04077148eee3ac240798a599095f5c584f0df379db83"
+
+[[packs]]
+id = "hd-world"
+name = "HD World & Environment"
+version = "v1.2.7"
+size_label = "3 files · 3.9 GB"
+description = "Project Reforged buildings, doodads, and environment textures (patch-B, D, E)."
+
+[[packs.files]]
+label = "Buildings"
+install_as = "patch-B.mpq"
+size_label = "1.61 GB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-B.mpq"
+sha256 = "82758e1b95eb8fabd5defe7de35ae9babb1102e9d4bbf740dcdcbfd9a2fe1d01"
+
+[[packs.files]]
+label = "Doodads"
+install_as = "patch-D.mpq"
+size_label = "1.65 GB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-D.mpq"
+sha256 = "ab46954bf0bbf0fa83ad0b0a3ab56f4392860b2d526b3275ba584ace420e5b06"
+
+[[packs.files]]
+label = "Environment"
+install_as = "patch-E.mpq"
+size_label = "686.3 MB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-E.mpq"
+sha256 = "7944a61ce1a3bd66a46a2eb05ab94ae99887d494092fa8ade0e5b79b66c2855d"
+
+[[packs]]
+id = "hd-gear"
+name = "HD Gear & Weapons"
+version = "v1.2.7"
+size_label = "1 file · 738.7 MB"
+description = "Project Reforged high-resolution armor and weapon models/textures (patch-G)."
+
+[[packs.files]]
+label = "Gear & Weapons"
+install_as = "patch-G.mpq"
+size_label = "738.7 MB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-G.mpq"
+sha256 = "6100c54ac0e8729f76d3f276881789175c6cd2899107d6fa3a6e4d0d66937df"
+
+[[packs]]
+id = "hd-ui-maps"
+name = "HD Interface & Maps"
+version = "v1.2.7"
+size_label = "2 files · 572.8 MB"
+description = "Updated UI elements, world maps, and loading screens (patch-I, M)."
+
+[[packs.files]]
+label = "Interface"
+install_as = "patch-I.mpq"
+size_label = "154.6 MB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-I.mpq"
+sha256 = "16f7e45adbcff14dd635d30fc058ce4dca4ea832c66a41aeedc284506870bbd3"
+
+[[packs.files]]
+label = "Maps & Loading Screens"
+install_as = "patch-M.mpq"
+size_label = "418.2 MB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-M.mpq"
+sha256 = "088652f39568d9a891679f67c142f35186c483b3ed9984faaf78f8d59c40aabf"
+
+[[packs]]
+id = "hd-effects"
+name = "HD Spell & Raid Visuals"
+version = "v1.2.7"
+size_label = "2 files · 15.8 MB"
+description = "Updated spell particle effects and Twow Raid Visuals with OctoWoW spell tables (patch-P, O)."
+
+[[packs.files]]
+label = "Spell Particle Effects"
+install_as = "patch-P.mpq"
+size_label = "6.9 MB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-P.mpq"
+sha256 = "7d0f4d22362bc0923f1802980f0c18e09964a2021c79ea604dbdc6d51b550399"
+
+[[packs.files]]
+label = "Twow Raid Visuals"
+install_as = "patch-O.mpq"
+size_label = "8.9 MB"
+url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/patch-O.mpq"
+sha256 = "6f1f88d688247c1221af478a38651ffd6df8d66c4493ec82824e632f3ac64278"
+
+[[packs]]
+id = "hd-audio"
+name = "HD Sounds & Music"
+version = "v1.2.7"
+size_label = "1 file · 250.6 MB"
+description = "Project Reforged updated sound effects and music (patch-S.mpq), toggleable independently of visual packs."
+
+[[packs.files]]
+label = "Sounds & Music"
+install_as = "patch-S.mpq"
+size_label = "250.6 MB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-S.mpq"
+sha256 = "328d683683eea6d4237b6c5a86abc0a2049fbf9fe4a05ced8901b9d9e28d5bc5"
+
+[[packs]]
+id = "ultra-hd"
+name = "Ultra HD"
+version = "v1.2.7"
+size_label = "3 files · 2.1 GB"
+description = "Project Reforged 4x character and armor textures (replaces standard T with Ultra-base T; needs more VRAM)."
+requires_vanilla_helpers = true
+replaces = ["patch-T.mpq"]
+
+[[packs.files]]
+label = "Ultra-base Character & Gear Textures"
+install_as = "patch-T.mpq"
+size_label = "476.2 MB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-T.mpq"
+sha256 = "f18553b0e1318b3d3e58c52c24f839bd43a39f86d2798a312256e6c066ece05d"
+
+[[packs.files]]
+label = "Ultra HD 4x Character & Armor Textures"
+install_as = "patch-U.mpq"
+size_label = "1.66 GB"
+url = "https://pub-0f05631d243e4046993fc02ca7be9542.r2.dev/patches/patch-U.mpq"
+sha256 = "b768b829d6042dae6928fd95c41704907fe2ce4c952b54b9e8350b37c0537215"
+
+[[packs.files]]
+label = "Ultra HD Fixes (Goblin Faces)"
+install_as = "Patch-V.mpq"
+size_label = "15 KB"
+url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-V.mpq"
+sha256 = "7408cb6f7cbe76e755737c97cdcacc28b6be6fb153ec2ddf95f7bd4a187d061f"
+
+[[packs]]
+id = "little-extra-less"
+name = "Little Extra Less"
+version = "v1.2.7"
+size_label = "1 file · 53.4 MB"
+description = "Slimmer A Little Extra Less female body models for Night Elf, Human, Troll, and High Elf women (Patch-F)."
+
+[[packs.files]]
+label = "Slimmer Female Models (Little Extra Less)"
+install_as = "Patch-F.mpq"
+size_label = "53.4 MB"
+url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-F.mpq"
+sha256 = "6d63eee2f45794580be33b007d598abf8ae1acca4660eef5f98984db03a67cbd"
+
+[[packs]]
+id = "little-extra"
+name = "Little Extra"
+version = "v1.2.7"
+size_label = "1 file · 49.3 MB"
+description = "Original A Little Extra female body models for Night Elf, Human, Troll, and High Elf women (Patch-X)."
+
+[[packs.files]]
+label = "Little Extra Female Models"
+install_as = "Patch-X.mpq"
+size_label = "49.3 MB"
+url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-X.mpq"
+sha256 = "c5b106ac8ef62e0c2f010cb19393a438f46a1cee5b70a5354973c4e3fda95fb6"
+
+[[packs]]
+id = "bikini-armor"
+name = "Bikini armor"
+version = "v1.2.7"
+size_label = "1 file · 10.0 MB"
+description = "Revealing 4x versions of chest and leg armor textures (mostly female, plus a few unisex pieces)."
+
+[[packs.files]]
+label = "Bikini Armor 4x Textures"
+install_as = "Patch-W.mpq"
+size_label = "10.0 MB"
+url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-W.mpq"
+sha256 = "8a6d643851ce5fc0f4fc6526e34bd9596b6be21862a1cd6c8faf44a83012508a"
+
+[[packs]]
+id = "nude-skins"
+name = "Nude skins (18+)"
+version = "v1.2.7"
+size_label = "1 file · 47.9 MB"
+description = "4x nude skins for Night Elf, Human, Troll, and High Elf women."
+
+[[packs.files]]
+label = "Nude Skins (18+)"
+install_as = "Patch-Y.mpq"
+size_label = "47.9 MB"
+url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/v1.2.7/Patch-Y.mpq"
+sha256 = "03df0aef824fc71c9d9bd7196f90d906807f5d59a738fae0550111f368f55b82"

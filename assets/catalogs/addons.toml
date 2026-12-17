@@ -1,0 +1,17 @@
+recommended = [
+    "AtlasLoot",
+    "pfExtend",
+    "pfQuest",
+    "pfQuest-turtle",
+    "SellValue",
+    "TurtleMail",
+]
+
+# Custom or extra Git addons can be added in custom_addons.toml using [[addons]]:
+# [[addons]]
+# name = "MyAddon"
+# git_url = "https://github.com/user/MyAddon.git"
+# branch = "main"
+# owner = "user"
+# description = "Optional description"
+addons = []

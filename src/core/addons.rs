@@ -116,16 +116,54 @@ pub fn parse_toc_metadata(addon_dir: &Path) -> TocData {
 }
 
 pub async fn fetch_addon_catalog(client_dir: Option<&Path>) -> Result<Vec<AddonInfo>> {
-    let list: Vec<RemoteAddon> = reqwest::Client::builder()
-        .user_agent("octo-rs/0.1")
-        .build()?
-        .get("https://octowow.st/api/addons.json")
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await
-        .context("Failed to parse addons.json")?;
+    let catalog = crate::core::catalogs::load_addons_catalog();
+    let addons_url = crate::config::SERVER.endpoints.addons_url.trim();
+    let mut list: Vec<RemoteAddon> = if addons_url.is_empty() {
+        Vec::new()
+    } else {
+        match reqwest::Client::builder()
+            .user_agent("octo-rs/0.1")
+            .build()?
+            .get(addons_url)
+            .send()
+            .await
+        {
+            Ok(resp) => match resp.error_for_status() {
+                Ok(ok) => ok.json::<Vec<RemoteAddon>>().await.unwrap_or_else(|err| {
+                    tracing::warn!("Failed to parse remote addons.json, using TOML catalog: {err}");
+                    Vec::new()
+                }),
+                Err(err) => {
+                    tracing::warn!("Remote addons.json HTTP error, using TOML catalog: {err}");
+                    Vec::new()
+                }
+            },
+            Err(err) => {
+                tracing::warn!("Failed to fetch remote addons.json, using TOML catalog: {err}");
+                Vec::new()
+            }
+        }
+    };
+
+    for custom in catalog.custom_addons {
+        let remote = RemoteAddon {
+            name: custom.name.clone(),
+            owner: custom.owner.unwrap_or_else(|| "Custom".to_string()),
+            git: custom.git_url,
+            branch: custom.branch,
+            toc: None,
+            description: custom.description,
+            dependencies: None,
+        };
+        if let Some(pos) = list
+            .iter()
+            .position(|a| a.name.eq_ignore_ascii_case(&remote.name))
+        {
+            list[pos] = remote;
+        } else {
+            list.push(remote);
+        }
+    }
 
     let base = client_dir.map(addons_dir);
     let mut installed_names = HashSet::new();

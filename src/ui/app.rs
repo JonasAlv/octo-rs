@@ -30,15 +30,6 @@ use crate::ui::tokens;
 use crate::ui::tray::AppTray;
 use crate::ui::widgets::{accent_text, circle_btn, render_tab_content, resize_handles, seg_tab};
 
-pub const RECOMMENDED_ADDONS: &[&str] = &[
-    "AtlasLoot",
-    "pfExtend",
-    "pfQuest",
-    "pfQuest-turtle",
-    "SellValue",
-    "TurtleMail",
-];
-
 pub(in crate::ui) fn main_window_settings(
     palette: Palette,
     logo_style: LogoStyle,
@@ -80,10 +71,10 @@ pub enum ModsTab {
     HdPacks,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModQueueItem {
-    Mod(&'static str),
-    HdPack(&'static str),
+    Mod(String),
+    HdPack(String),
     HdFile(usize),
 }
 
@@ -186,12 +177,20 @@ pub enum Message {
     InstallAddon(String, String, Option<String>),
     RemoveAddon(String),
     AddonActionDone(Result<String, String>),
-    ToggleMod(&'static str, bool),
+    ToggleMod(String, bool),
     SetModsTab(ModsTab),
     LoadModMetadata,
     ModMetadataLoaded(HashMap<String, (String, String)>, Option<String>),
-    ToggleHdPack(&'static str, bool),
-    DeleteHdPack(&'static str),
+    OpenCatalogsDir,
+    ReloadCatalogs,
+    RemoteCatalogsSynced(bool),
+    ToggleCustomModForm,
+    SetCustomModName(String),
+    SetCustomModDll(String),
+    SetCustomModUrl(String),
+    SubmitCustomMod,
+    ToggleHdPack(String, bool),
+    DeleteHdPack(String),
     ToggleHdPackConfig(bool),
     ToggleHdFile(usize, bool),
     DeleteHdFile(usize),
@@ -230,11 +229,15 @@ pub struct OctoApp {
     pub(super) downloading_artwork: Option<(String, u8, bool)>,
     pub(super) downloading_all_thumbs: Option<(usize, usize)>,
     pub(super) addons: Vec<AddonInfo>,
+    pub(super) recommended_addons: Vec<String>,
     pub(super) selected_addon: Option<AddonInfo>,
     pub(super) addon_search: String,
     pub(super) addon_tab: AddonTab,
     pub(super) addon_page: usize,
     pub(super) mods_tab: ModsTab,
+    pub(super) mods_catalog: Vec<crate::core::mods::ModDefinition>,
+    pub(super) hd_packs_catalog: Vec<crate::core::hd_packs::HdPackDef>,
+    pub(super) hd_files_catalog: Vec<crate::core::hd_packs::HdPackFile>,
     pub(super) mod_releases: HashMap<String, (String, String)>,
     pub(super) hd_release: Option<String>,
     pub(super) custom_dlls: Vec<String>,
@@ -246,6 +249,10 @@ pub struct OctoApp {
     pub(super) show_custom_addon: bool,
     pub(super) custom_addon_name: String,
     pub(super) custom_addon_url: String,
+    pub(super) show_custom_mod: bool,
+    pub(super) custom_mod_name: String,
+    pub(super) custom_mod_dll: String,
+    pub(super) custom_mod_url: String,
     pub(super) fov_input: String,
     pub(super) far_clip_input: String,
     pub(super) frill_input: String,
@@ -295,6 +302,11 @@ impl OctoApp {
             crate::core::news::load_cached_news().unwrap_or_default();
         let news_loading = announcements.is_empty() && patch_notes.is_empty();
         let (main_id, open_task) = window::open(main_window_settings(palette, prefs.logo_style));
+        let addons_catalog = crate::core::catalogs::load_addons_catalog();
+        let mods_catalog = crate::core::catalogs::load_mods_catalog();
+        let hd_packs_catalog = crate::core::catalogs::load_hd_packs_catalog();
+        let hd_files_catalog = crate::core::hd_packs::derive_individual_files(&hd_packs_catalog);
+
         let mut app = Self {
             fov_input: prefs.config.field_of_view.to_string(),
             far_clip_input: prefs.config.far_clip.to_string(),
@@ -327,11 +339,15 @@ impl OctoApp {
             downloading_artwork: None,
             downloading_all_thumbs: None,
             addons: Vec::new(),
+            recommended_addons: addons_catalog.recommended,
             selected_addon: None,
             addon_search: String::new(),
             addon_tab: AddonTab::Recommended,
             addon_page: 0,
             mods_tab: ModsTab::Mods,
+            mods_catalog,
+            hd_packs_catalog,
+            hd_files_catalog,
             mod_releases: crate::core::mods::load_cached_mod_releases(),
             hd_release: crate::core::hd_packs::load_cached_hd_release(),
             custom_dlls: Vec::new(),
@@ -343,6 +359,10 @@ impl OctoApp {
             show_custom_addon: false,
             custom_addon_name: String::new(),
             custom_addon_url: String::new(),
+            show_custom_mod: false,
+            custom_mod_name: String::new(),
+            custom_mod_dll: String::new(),
+            custom_mod_url: String::new(),
             status_line,
             progress: None,
             busy: false,
@@ -355,6 +375,10 @@ impl OctoApp {
         let mut tasks = vec![
             open_task.map(Message::WindowOpened),
             Task::done(Message::LoadNews),
+            Task::perform(
+                crate::core::catalogs::sync_remote_catalogs(false),
+                Message::RemoteCatalogsSynced,
+            ),
             Task::perform(
                 async {
                     let _ =

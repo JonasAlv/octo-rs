@@ -8,194 +8,59 @@ use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-#[derive(Debug, Clone, Copy)]
-pub enum CompanionSource {
-    Git {
-        git_url: &'static str,
-        branch: Option<&'static str>,
-    },
-    Zip {
-        zip_url: &'static str,
-    },
-}
-
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompanionAddon {
-    pub name: &'static str,
-    pub source: CompanionSource,
+    pub name: String,
+    #[serde(default)]
+    pub git_url: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub zip_url: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModDefinition {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub version: &'static str,
-    pub description: &'static str,
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
     pub recommended: bool,
-    pub repo_url: &'static str,
-    pub dll_name: Option<&'static str>,
-    pub download_url: &'static str,
+    #[serde(default)]
+    pub default_enabled: bool,
+    #[serde(default)]
+    pub repo_url: String,
+    #[serde(default)]
+    pub dll_name: Option<String>,
+    pub download_url: String,
+    #[serde(default = "default_archive_kind")]
     pub archive_kind: ArchiveKind,
-    pub extract_files: &'static [(&'static str, &'static str)],
-    pub sha256: Option<&'static str>,
+    #[serde(default)]
+    pub extract_files: Vec<(String, String)>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
     pub companion_addon: Option<CompanionAddon>,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(skip)]
+    pub is_custom: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+fn default_archive_kind() -> ArchiveKind {
+    ArchiveKind::DirectDll
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ArchiveKind {
     DirectDll,
     Zip,
     TarGz,
 }
-
-pub const BUILTIN_MODS: &[ModDefinition] = &[
-    ModDefinition {
-        id: "octoLoader",
-        name: "OctoLoader",
-        version: "latest",
-        description: "Lightweight dlls.txt loader (recommended default; smooth on Linux).",
-        recommended: true,
-        repo_url: "https://github.com/JonasAlv/octoloader",
-        dll_name: None,
-        download_url: "https://github.com/JonasAlv/octoloader/releases/latest/download/octoloader.exe",
-        archive_kind: ArchiveKind::DirectDll,
-        extract_files: &[("", "octoloader.exe")],
-        sha256: None,
-        companion_addon: None,
-    },
-    ModDefinition {
-        id: "dxvk",
-        name: "dxvk",
-        version: "v2.7.1",
-        description: "Enables Vulkan based rendering mode for better performance.",
-        recommended: false,
-        repo_url: "https://github.com/doitsujin/dxvk",
-        dll_name: None,
-        download_url: "https://github.com/doitsujin/dxvk/releases/download/v2.7.1/dxvk-2.7.1.tar.gz",
-        archive_kind: ArchiveKind::TarGz,
-        extract_files: &[("dxvk-2.7.1/x32/d3d9.dll", "d3d9.dll")],
-        sha256: None,
-        companion_addon: None,
-    },
-    ModDefinition {
-        id: "nampower",
-        name: "nampower",
-        version: "v4.6.2",
-        description: "A client modification that minimizes your input lag if you have higher latency (includes NampowerSettings addon).",
-        recommended: true,
-        repo_url: "https://github.com/Emyrk/nampower",
-        dll_name: Some("nampower.dll"),
-        download_url: "https://github.com/Emyrk/nampower/releases/download/v4.6.2/nampower.dll",
-        archive_kind: ArchiveKind::DirectDll,
-        extract_files: &[("", "nampower.dll")],
-        sha256: None,
-        companion_addon: Some(CompanionAddon {
-            name: "NampowerSettings",
-            source: CompanionSource::Git {
-                git_url: "https://git.octowow.st/git/shaga/NampowerSettings.git",
-                branch: Some("master"),
-            },
-        }),
-    },
-    ModDefinition {
-        id: "multiMonitorFix",
-        name: "no1600x1200",
-        version: "0.2",
-        description: "Fix for larger resolutions or multi monitor setups.",
-        recommended: false,
-        repo_url: "https://github.com/Mates1500/VanillaMultiMonitorFix",
-        dll_name: Some("VanillaMultiMonitorFix.dll"),
-        download_url: "https://github.com/Mates1500/VanillaMultiMonitorFix/releases/download/0.2/release.zip",
-        archive_kind: ArchiveKind::Zip,
-        extract_files: &[("VanillaMultiMonitorFix.dll", "VanillaMultiMonitorFix.dll")],
-        sha256: None,
-        companion_addon: None,
-    },
-    ModDefinition {
-        id: "classicApi",
-        name: "ClassicAPI",
-        version: "v1.15.16",
-        description: "Backports 550+ modern WoW API functions, 50+ events, and Lua 5.1 into the 1.12 client, so modern addons run with little or no change.",
-        recommended: true,
-        repo_url: "https://github.com/brues-code/ClassicAPI",
-        dll_name: Some("ClassicAPI.dll"),
-        download_url: "https://github.com/brues-code/ClassicAPI/releases/download/v1.15.16/ClassicAPI.dll",
-        archive_kind: ArchiveKind::DirectDll,
-        extract_files: &[("", "ClassicAPI.dll")],
-        sha256: Some("e34886fb9725b9059375a5c37bff81ce220633c4e2c39719ef3223a6b8fc703d"),
-        companion_addon: None,
-    },
-    ModDefinition {
-        id: "unitXp",
-        name: "unitXp",
-        version: "v89",
-        description: "An attempt to make Vanilla 1.12 modern (includes UnitXP_SP3_Addon).",
-        recommended: true,
-        repo_url: "https://codeberg.org/konaka/UnitXP_SP3",
-        dll_name: Some("UnitXP_SP3.dll"),
-        download_url: "https://codeberg.org/konaka/UnitXP_SP3/releases/download/v89/UnitXP_SP3%20v89.zip",
-        archive_kind: ArchiveKind::Zip,
-        extract_files: &[("UnitXP_SP3.dll", "UnitXP_SP3.dll")],
-        sha256: None,
-        companion_addon: Some(CompanionAddon {
-            name: "UnitXP_SP3_Addon",
-            source: CompanionSource::Git {
-                git_url: "https://git.octowow.st/git/shaga/UnitXP_SP3_Addon.git",
-                branch: Some("main"),
-            },
-        }),
-    },
-    ModDefinition {
-        id: "vanillaFixes",
-        name: "vanillaFixes",
-        version: "v1.5.3",
-        description: "A client modification that eliminates stutter and animation lag.",
-        recommended: false,
-        repo_url: "https://github.com/hannesmann/vanillafixes",
-        dll_name: None,
-        download_url: "https://github.com/hannesmann/vanillafixes/releases/download/v1.5.3/vanillafixes-1.5.3.zip",
-        archive_kind: ArchiveKind::Zip,
-        extract_files: &[
-            ("VfPatcher.dll", "VfPatcher.dll"),
-            ("VanillaFixes.exe", "VanillaFixes.exe"),
-        ],
-        sha256: None,
-        companion_addon: None,
-    },
-    ModDefinition {
-        id: "vanillaHelpers",
-        name: "vanillaHelpers",
-        version: "v1.1.2",
-        description: "Utility library that might be required by other patches and addons.",
-        recommended: false,
-        repo_url: "https://github.com/isfir/VanillaHelpers",
-        dll_name: Some("VanillaHelpers.dll"),
-        download_url: "https://github.com/isfir/VanillaHelpers/releases/download/v1.1.2/VanillaHelpers.dll",
-        archive_kind: ArchiveKind::DirectDll,
-        extract_files: &[("", "VanillaHelpers.dll")],
-        sha256: None,
-        companion_addon: None,
-    },
-    ModDefinition {
-        id: "weaponDraw",
-        name: "WeaponDraw",
-        version: "v1.0",
-        description: "Restores sheathe animations and sounds for remote players and attack starts (includes WeaponDraw addon).",
-        recommended: false,
-        repo_url: "https://github.com/celguar/weapon-draw-mod",
-        dll_name: Some("weapondraw.dll"),
-        download_url: "https://github.com/celguar/weapon-draw-mod/releases/download/v1.0/weapondraw.dll",
-        archive_kind: ArchiveKind::DirectDll,
-        extract_files: &[("", "weapondraw.dll")],
-        sha256: None,
-        companion_addon: Some(CompanionAddon {
-            name: "WeaponDraw",
-            source: CompanionSource::Zip {
-                zip_url: "https://github.com/celguar/weapon-draw-mod/releases/download/v1.0/WeaponDraw.zip",
-            },
-        }),
-    },
-];
 
 use crate::config::resolve_path_ci;
 
@@ -255,7 +120,7 @@ pub async fn install_mod_with_url(
         }
     }
 
-    let url = override_url.unwrap_or(def.download_url);
+    let url = override_url.unwrap_or(def.download_url.as_str());
     let bytes = reqwest::Client::builder()
         .user_agent("octo-rs/0.1")
         .build()?
@@ -267,7 +132,7 @@ pub async fn install_mod_with_url(
         .await?;
 
     if url == def.download_url
-        && let Some(expected) = def.sha256
+        && let Some(expected) = def.sha256.as_deref()
     {
         let digest = hex::encode(Sha256::digest(&bytes));
         if !digest.eq_ignore_ascii_case(expected) {
@@ -282,6 +147,8 @@ pub async fn install_mod_with_url(
         ArchiveKind::DirectDll => {
             if let Some((_, dest_name)) = def.extract_files.first() {
                 tokio::fs::write(client_dir.join(dest_name), &bytes).await?;
+            } else if let Some(dll) = def.dll_name.as_deref() {
+                tokio::fs::write(client_dir.join(dll), &bytes).await?;
             }
         }
         ArchiveKind::TarGz => {
@@ -291,7 +158,7 @@ pub async fn install_mod_with_url(
                 let mut entry = entry?;
                 let path = entry.path()?.to_string_lossy().to_string();
                 if let Some((_, dest_name)) =
-                    def.extract_files.iter().find(|(inner, _)| *inner == path)
+                    def.extract_files.iter().find(|(inner, _)| inner == &path)
                 {
                     let mut out = std::fs::File::create(client_dir.join(dest_name))?;
                     std::io::copy(&mut entry, &mut out)?;
@@ -301,7 +168,7 @@ pub async fn install_mod_with_url(
         ArchiveKind::Zip => {
             let mut archive =
                 zip::ZipArchive::new(Cursor::new(&bytes)).context("Failed to open zip archive")?;
-            for (inner_path, dest_name) in def.extract_files {
+            for (inner_path, dest_name) in &def.extract_files {
                 let mut file = archive.by_name(inner_path)?;
                 let mut out = std::fs::File::create(client_dir.join(dest_name))?;
                 std::io::copy(&mut file, &mut out)?;
@@ -313,17 +180,20 @@ pub async fn install_mod_with_url(
         crate::core::patcher::ensure_dxvk_conf(client_dir)?;
     }
 
-    if let Some(dll) = def.dll_name {
+    if let Some(dll) = def.dll_name.as_deref() {
         set_dll_enabled(client_dir, dll, true)?;
     }
-    if let Some(addon) = def.companion_addon {
-        match addon.source {
-            CompanionSource::Git { git_url, branch } => {
-                crate::core::addons::clone_addon(client_dir, addon.name, git_url, branch).await?;
-            }
-            CompanionSource::Zip { zip_url } => {
-                install_zip_addon(client_dir, addon.name, zip_url).await?;
-            }
+    if let Some(addon) = &def.companion_addon {
+        if let Some(git_url) = addon.git_url.as_deref() {
+            crate::core::addons::clone_addon(
+                client_dir,
+                &addon.name,
+                git_url,
+                addon.branch.as_deref(),
+            )
+            .await?;
+        } else if let Some(zip_url) = addon.zip_url.as_deref() {
+            install_zip_addon(client_dir, &addon.name, zip_url).await?;
         }
     }
     Ok(())
@@ -386,17 +256,17 @@ pub fn remove_mod(client_dir: &Path, def: &ModDefinition) -> Result<()> {
         return Ok(());
     }
 
-    if let Some(dll) = def.dll_name {
+    if let Some(dll) = def.dll_name.as_deref() {
         set_dll_enabled(client_dir, dll, false)?;
     }
-    for (_, dest_name) in def.extract_files {
+    for (_, dest_name) in &def.extract_files {
         let target = resolve_path_ci(client_dir, &[dest_name]);
         if target.is_file() {
             std::fs::remove_file(target)?;
         }
     }
-    if let Some(addon) = def.companion_addon {
-        crate::core::addons::remove_addon(client_dir, addon.name)?;
+    if let Some(addon) = &def.companion_addon {
+        crate::core::addons::remove_addon(client_dir, &addon.name)?;
     }
     Ok(())
 }
@@ -506,7 +376,7 @@ fn pick_matching_asset(def: &ModDefinition, assets: &[ReleaseAsset]) -> Option<S
     let exact_name = def
         .extract_files
         .first()
-        .map(|(_, dest)| *dest)
+        .map(|(_, dest)| dest.as_str())
         .unwrap_or_default();
     assets
         .iter()
@@ -540,19 +410,20 @@ pub async fn fetch_latest_mod_releases() -> HashMap<String, (String, String)> {
         return load_cached_mod_releases();
     };
 
-    let futs = BUILTIN_MODS.iter().map(|def| {
+    let catalog = crate::core::catalogs::load_mods_catalog();
+    let futs = catalog.iter().map(|def| {
         let client = client.clone();
         async move {
-            let api_url = release_api_url(def.repo_url)?;
+            let api_url = release_api_url(&def.repo_url)?;
             let resp = client.get(&api_url).send().await.ok()?;
             if !resp.status().is_success() {
                 return None;
             }
             let rel: LatestReleaseResp = resp.json().await.ok()?;
-            let dl = pick_matching_asset(def, &rel.assets)
-                .unwrap_or_else(|| def.download_url.to_string());
+            let dl =
+                pick_matching_asset(def, &rel.assets).unwrap_or_else(|| def.download_url.clone());
             Some((
-                def.id.to_string(),
+                def.id.clone(),
                 CachedModRelease {
                     version: rel.tag_name,
                     download_url: dl,

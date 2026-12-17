@@ -1,20 +1,19 @@
 use iced::widget::{button, column, container, row, scrollable, space, text, toggler};
 use iced::{Alignment, Element, Length};
 
-use crate::core::hd_packs::ALL_INDIVIDUAL_FILES;
 use crate::ui::app::{Message, OctoApp};
 use crate::ui::theme::{self, Palette, icons, tabler_icon};
 use crate::ui::tokens;
 use crate::ui::widgets::circle_btn;
 
-pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
+pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
     let mut rows = column![].spacing(0);
-    for (idx, file) in ALL_INDIVIDUAL_FILES.iter().enumerate() {
+    for (idx, file) in app.hd_files_catalog.iter().enumerate() {
         if idx > 0 {
             rows = rows.push(theme::subtle_rule(p));
         }
-        let active = app.hd_disk_state.is_file_active(file.install_as);
-        let parked = app.hd_disk_state.is_file_parked(file.install_as);
+        let active = app.hd_disk_state.is_file_active(&file.install_as);
+        let parked = app.hd_disk_state.is_file_parked(&file.install_as);
         let on_disk = active || parked;
 
         let status_label = if active {
@@ -28,7 +27,7 @@ pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
         let mut row_el = row![
             column![
                 row![
-                    text(file.label)
+                    text(file.label.clone())
                         .size(tokens::FONT_BODY)
                         .color(p.text_primary),
                     text(format!("{} · {}", file.install_as, file.size_label))

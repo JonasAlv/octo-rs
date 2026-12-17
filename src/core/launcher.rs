@@ -26,26 +26,27 @@ pub async fn start_game(prefs: &Preferences) -> Result<()> {
     };
 
     updater::sync_raid_visuals(client_dir, prefs.config.raid_visuals).await?;
+    let mods_catalog = crate::core::catalogs::load_mods_catalog();
     let dxvk_enabled = prefs.mods.get("dxvk").is_some_and(|m| m.enabled);
     if dxvk_enabled
         && !resolve_path_ci(client_dir, &["d3d9.dll"]).is_file()
-        && let Some(dxvk) = mods::BUILTIN_MODS.iter().find(|m| m.id == "dxvk")
+        && let Some(dxvk) = mods_catalog.iter().find(|m| m.id == "dxvk")
     {
         mods::install_mod(client_dir, dxvk).await?;
     }
     let mod_releases = mods::load_cached_mod_releases();
-    for m in mods::BUILTIN_MODS {
-        if let Some(dll) = m.dll_name
-            && prefs.mods.get(m.id).is_some_and(|s| s.enabled)
+    for m in &mods_catalog {
+        if let Some(dll) = m.dll_name.as_deref()
+            && prefs.mods.get(&m.id).is_some_and(|s| s.enabled)
         {
             let dll_missing = !resolve_path_ci(client_dir, &[dll]).is_file();
-            let addon_missing = m.companion_addon.is_some_and(|a| {
+            let addon_missing = m.companion_addon.as_ref().is_some_and(|a| {
                 !crate::core::addons::addons_dir(client_dir)
-                    .join(a.name)
+                    .join(&a.name)
                     .is_dir()
             });
             if dll_missing || addon_missing {
-                let url = mod_releases.get(m.id).map(|(_, u)| u.as_str());
+                let url = mod_releases.get(&m.id).map(|(_, u)| u.as_str());
                 mods::install_mod_with_url(client_dir, m, url).await?;
             }
         }
@@ -63,7 +64,7 @@ pub async fn start_game(prefs: &Preferences) -> Result<()> {
     let exe_name = if prefs.use_octoloader {
         let octo_path = resolve_path_ci(client_dir, &["octoloader.exe"]);
         if !octo_path.is_file()
-            && let Some(octo_def) = mods::BUILTIN_MODS.iter().find(|m| m.id == "octoLoader")
+            && let Some(octo_def) = mods_catalog.iter().find(|m| m.id == "octoLoader")
         {
             mods::install_mod(client_dir, octo_def).await?;
         }

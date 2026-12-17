@@ -1,8 +1,9 @@
 use iced::Task;
 
 use crate::core::addons;
-use crate::core::hd_packs::{self, ALL_INDIVIDUAL_FILES, HD_PACKS};
-use crate::core::mods::{self, BUILTIN_MODS};
+use crate::core::catalogs::{self, AddonCatalogEntry};
+use crate::core::hd_packs;
+use crate::core::mods::{self, ArchiveKind, ModDefinition};
 use crate::ui::app::{Message, ModQueueItem, OctoApp};
 
 impl OctoApp {
@@ -86,6 +87,18 @@ impl OctoApp {
                     self.status_line = "Enter both addon folder name and git URL.".to_string();
                     return Some(Task::none());
                 }
+                let entry = AddonCatalogEntry {
+                    name: name.clone(),
+                    git_url: url.clone(),
+                    branch: None,
+                    owner: Some("Custom".to_string()),
+                    description: None,
+                    hidden: false,
+                };
+                if let Err(err) = catalogs::append_custom_addon(entry) {
+                    self.status_line = format!("Failed saving custom_addons.toml: {err}");
+                    return Some(Task::none());
+                }
                 self.show_custom_addon = false;
                 self.custom_addon_name.clear();
                 self.custom_addon_url.clear();
@@ -142,10 +155,10 @@ impl OctoApp {
                     self.status_line = "Set a client directory first.".to_string();
                     return Some(Task::none());
                 };
-                let Some(def) = BUILTIN_MODS.iter().find(|m| m.id == id) else {
+                let Some(def) = self.mods_catalog.iter().find(|m| m.id == id).cloned() else {
                     return Some(Task::none());
                 };
-                let state = self.prefs.mods.entry(id.to_string()).or_default();
+                let state = self.prefs.mods.entry(id.clone()).or_default();
                 state.enabled = enable;
                 if id == "octoLoader" {
                     self.prefs.use_octoloader = enable;
@@ -194,23 +207,25 @@ impl OctoApp {
                     }
                     self.busy = true;
                     self.status_line = format!("Installing {}...", def.name);
-                    let mod_url = self.mod_releases.get(id).map(|(_, u)| u.clone());
+                    let mod_url = self.mod_releases.get(&id).map(|(_, u)| u.clone());
                     let vf_url = self
                         .mod_releases
                         .get("vanillaFixes")
                         .map(|(_, u)| u.clone());
+                    let vf_def = self
+                        .mods_catalog
+                        .iter()
+                        .find(|m| m.id == "vanillaFixes")
+                        .cloned();
                     return Some(Task::perform(
                         async move {
                             let client_path = std::path::Path::new(&dir);
-                            if needs_vf
-                                && let Some(vf) =
-                                    BUILTIN_MODS.iter().find(|m| m.id == "vanillaFixes")
-                            {
+                            if needs_vf && let Some(vf) = vf_def.as_ref() {
                                 mods::install_mod_with_url(client_path, vf, vf_url.as_deref())
                                     .await
                                     .map_err(|e| e.to_string())?;
                             }
-                            mods::install_mod_with_url(client_path, def, mod_url.as_deref())
+                            mods::install_mod_with_url(client_path, &def, mod_url.as_deref())
                                 .await
                                 .map(|_| format!("Installed {}", def.name))
                                 .map_err(|e| e.to_string())
@@ -218,11 +233,105 @@ impl OctoApp {
                         Message::ModActionDone,
                     ));
                 }
-                match mods::remove_mod(std::path::Path::new(&dir), def) {
+                match mods::remove_mod(std::path::Path::new(&dir), &def) {
                     Ok(()) => self.status_line = format!("Disabled {}", def.name),
                     Err(err) => self.status_line = format!("Failed to remove {}: {err}", def.name),
                 }
                 self.refresh_mod_disk_state();
+                Some(Task::none())
+            }
+            Message::OpenCatalogsDir => {
+                match catalogs::ensure_catalog_files() {
+                    Ok(dir) => {
+                        let _ = open::that_detached(&dir);
+                    }
+                    Err(err) => self.status_line = format!("Catalog error: {err}"),
+                }
+                Some(Task::none())
+            }
+            Message::ReloadCatalogs => {
+                self.status_line = "Syncing remote catalogs...".to_string();
+                Some(Task::perform(catalogs::sync_remote_catalogs(true), |_| {
+                    Message::RemoteCatalogsSynced(true)
+                }))
+            }
+            Message::RemoteCatalogsSynced(updated) => {
+                if updated {
+                    let addons_cat = catalogs::load_addons_catalog();
+                    self.recommended_addons = addons_cat.recommended;
+                    self.mods_catalog = catalogs::load_mods_catalog();
+                    self.hd_packs_catalog = catalogs::load_hd_packs_catalog();
+                    self.hd_files_catalog =
+                        hd_packs::derive_individual_files(&self.hd_packs_catalog);
+                    self.refresh_mod_disk_state();
+                    self.status_line = format!(
+                        "Catalogs synced ({} mods, {} HD packs).",
+                        self.mods_catalog.len(),
+                        self.hd_packs_catalog.len()
+                    );
+                }
+                Some(Task::none())
+            }
+            Message::ToggleCustomModForm => {
+                self.show_custom_mod = !self.show_custom_mod;
+                Some(Task::none())
+            }
+            Message::SetCustomModName(v) => {
+                self.custom_mod_name = v;
+                Some(Task::none())
+            }
+            Message::SetCustomModDll(v) => {
+                self.custom_mod_dll = v;
+                Some(Task::none())
+            }
+            Message::SetCustomModUrl(v) => {
+                self.custom_mod_url = v;
+                Some(Task::none())
+            }
+            Message::SubmitCustomMod => {
+                let name = self.custom_mod_name.trim().to_string();
+                let dll = self.custom_mod_dll.trim().to_string();
+                let url = self.custom_mod_url.trim().to_string();
+                if name.is_empty() || dll.is_empty() || url.is_empty() {
+                    self.status_line =
+                        "Enter mod name, DLL filename, and download URL.".to_string();
+                    return Some(Task::none());
+                }
+                let id: String = name
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                    .collect();
+                if id.is_empty() {
+                    self.status_line = "Mod name must contain ASCII letters or digits.".to_string();
+                    return Some(Task::none());
+                }
+                let entry = ModDefinition {
+                    id: id.clone(),
+                    name: name.clone(),
+                    version: "custom".to_string(),
+                    description: format!("Custom mod ({dll})"),
+                    recommended: false,
+                    default_enabled: false,
+                    repo_url: String::new(),
+                    dll_name: Some(dll.clone()),
+                    download_url: url,
+                    archive_kind: ArchiveKind::DirectDll,
+                    extract_files: vec![(String::new(), dll)],
+                    sha256: None,
+                    companion_addon: None,
+                    hidden: false,
+                    is_custom: true,
+                };
+                if let Err(err) = catalogs::append_custom_mod(entry) {
+                    self.status_line = err.to_string();
+                    return Some(Task::none());
+                }
+                self.mods_catalog = catalogs::load_mods_catalog();
+                self.show_custom_mod = false;
+                self.custom_mod_name.clear();
+                self.custom_mod_dll.clear();
+                self.custom_mod_url.clear();
+                self.status_line = format!("Added {name} to custom_mods.toml");
                 Some(Task::none())
             }
             Message::PickCustomDll => {
@@ -303,11 +412,11 @@ impl OctoApp {
                     self.status_line = "Set a client directory first.".to_string();
                     return Some(Task::none());
                 };
-                let Some(pack) = HD_PACKS.iter().find(|p| p.id == id) else {
+                let Some(pack) = self.hd_packs_catalog.iter().find(|p| p.id == id).cloned() else {
                     return Some(Task::none());
                 };
                 if !enable {
-                    match hd_packs::disable_pack(std::path::Path::new(&dir), pack) {
+                    match hd_packs::disable_pack(std::path::Path::new(&dir), &pack) {
                         Ok(()) => {
                             self.status_line =
                                 format!("Disabled {} (files kept on disk)", pack.name);
@@ -341,16 +450,17 @@ impl OctoApp {
                     32,
                     move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                         use futures::SinkExt;
+                        let pack_name = pack.name.clone();
                         let res = hd_packs::install_pack(
                             std::path::Path::new(&dir),
-                            pack,
+                            &pack,
                             cancel,
                             |prog| {
                                 let _ = output.try_send(Message::HdPackProgress(prog));
                             },
                         )
                         .await
-                        .map(|_| format!("Installed {}", pack.name))
+                        .map(|_| format!("Installed {pack_name}"))
                         .map_err(|e| e.to_string());
                         let _ = output.send(Message::HdPackDone(res)).await;
                     },
@@ -361,7 +471,7 @@ impl OctoApp {
                     self.status_line = "Set a client directory first.".to_string();
                     return Some(Task::none());
                 };
-                let Some(pack) = HD_PACKS.iter().find(|p| p.id == id) else {
+                let Some(pack) = self.hd_packs_catalog.iter().find(|p| p.id == id) else {
                     return Some(Task::none());
                 };
                 match hd_packs::delete_pack(std::path::Path::new(&dir), pack) {
@@ -378,13 +488,13 @@ impl OctoApp {
                     self.status_line = "Set a client directory first.".to_string();
                     return Some(Task::none());
                 };
-                let Some(file_def) = ALL_INDIVIDUAL_FILES.get(idx) else {
+                let Some(file_def) = self.hd_files_catalog.get(idx).cloned() else {
                     return Some(Task::none());
                 };
                 if !enable {
                     match hd_packs::disable_single_file(
                         std::path::Path::new(&dir),
-                        file_def.install_as,
+                        &file_def.install_as,
                     ) {
                         Ok(()) => {
                             self.status_line = format!("Disabled {}", file_def.install_as);
@@ -419,16 +529,17 @@ impl OctoApp {
                     32,
                     move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                         use futures::SinkExt;
+                        let file_name = file_def.install_as.clone();
                         let res = hd_packs::enable_single_file(
                             std::path::Path::new(&dir),
-                            file_def,
+                            &file_def,
                             cancel,
                             |prog| {
                                 let _ = output.try_send(Message::HdPackProgress(prog));
                             },
                         )
                         .await
-                        .map(|_| format!("Enabled {}", file_def.install_as))
+                        .map(|_| format!("Enabled {file_name}"))
                         .map_err(|e| e.to_string());
                         let _ = output.send(Message::HdPackDone(res)).await;
                     },
@@ -439,10 +550,10 @@ impl OctoApp {
                     self.status_line = "Set a client directory first.".to_string();
                     return Some(Task::none());
                 };
-                let Some(file_def) = ALL_INDIVIDUAL_FILES.get(idx) else {
+                let Some(file_def) = self.hd_files_catalog.get(idx) else {
                     return Some(Task::none());
                 };
-                match hd_packs::delete_single_file(std::path::Path::new(&dir), file_def.install_as)
+                match hd_packs::delete_single_file(std::path::Path::new(&dir), &file_def.install_as)
                 {
                     Ok(()) => self.status_line = format!("Deleted {}", file_def.install_as),
                     Err(err) => {

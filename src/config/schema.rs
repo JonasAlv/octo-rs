@@ -135,13 +135,13 @@ pub enum ServerKind {
 impl ServerKind {
     pub fn realm_list(self) -> &'static str {
         match self {
-            Self::Live => "play.octowow.st",
-            Self::Ptr => "octowow.st",
+            Self::Live => crate::config::SERVER.endpoints.live_realmlist.as_str(),
+            Self::Ptr => crate::config::SERVER.endpoints.ptr_realmlist.as_str(),
         }
     }
 
     pub fn patch_list(self) -> &'static str {
-        "octowow.st"
+        crate::config::SERVER.endpoints.ptr_realmlist.as_str()
     }
 
     pub fn realm_name(self) -> &'static str {
@@ -321,14 +321,16 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         let mut mods = HashMap::new();
-        for id in ["octoLoader", "nampower", "classicApi", "unitXp"] {
-            mods.insert(
-                id.to_string(),
-                ModState {
-                    enabled: true,
-                    ..Default::default()
-                },
-            );
+        for m in crate::core::catalogs::load_mods_catalog() {
+            if m.default_enabled {
+                mods.insert(
+                    m.id,
+                    ModState {
+                        enabled: true,
+                        ..Default::default()
+                    },
+                );
+            }
         }
         Self {
             server: ServerKind::Live,

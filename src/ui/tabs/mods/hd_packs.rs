@@ -1,7 +1,6 @@
 use iced::widget::{button, column, container, row, scrollable, text, toggler};
 use iced::{Alignment, Element, Length};
 
-use crate::core::hd_packs::HD_PACKS;
 use crate::ui::app::{Message, OctoApp};
 use crate::ui::theme::{self, Palette, icons, tabler_icon};
 use crate::ui::tokens;
@@ -13,18 +12,18 @@ pub fn view<'a>(
     top_bar: Element<'a, Message>,
 ) -> Element<'a, Message> {
     let mut pack_rows = column![].spacing(0);
-    for (idx, pack) in HD_PACKS.iter().enumerate() {
+    for (idx, pack) in app.hd_packs_catalog.iter().enumerate() {
         if idx > 0 {
             pack_rows = pack_rows.push(theme::subtle_rule(p));
         }
         let installed = app.hd_disk_state.is_pack_installed(pack);
         let on_disk = app.hd_disk_state.is_pack_on_disk(pack);
-        let pack_version = app.hd_release.as_deref().unwrap_or(pack.version);
-        let title_row = row![
+        let pack_version = app.hd_release.as_deref().unwrap_or(pack.version.as_str());
+        let mut title_row = row![
             if pack.recommended {
-                accent_text(pack.name, tokens::FONT_HEADING, p)
+                accent_text(pack.name.clone(), tokens::FONT_HEADING, p)
             } else {
-                text(pack.name)
+                text(pack.name.clone())
                     .size(tokens::FONT_HEADING)
                     .color(p.text_primary)
                     .into()
@@ -35,11 +34,15 @@ pub fn view<'a>(
         ]
         .spacing(6)
         .align_y(Alignment::Center);
+        if pack.is_custom {
+            title_row =
+                title_row.push(text("Custom").size(tokens::FONT_CAPTION).color(p.accent_fg));
+        }
 
         let mut row_el = row![
             column![
                 title_row,
-                text(pack.description)
+                text(pack.description.clone())
                     .size(tokens::FONT_CAPTION)
                     .color(p.text_secondary),
             ]
@@ -51,18 +54,20 @@ pub fn view<'a>(
         .align_y(Alignment::Center);
 
         if on_disk {
+            let del_id = pack.id.clone();
             row_el = row_el.push(
                 button(tabler_icon(icons::TRASH, tokens::ICON_MD).color(p.danger))
                     .style(theme::ghost_button_style(p))
                     .padding(tokens::PAD_ICON_BTN)
-                    .on_press(Message::DeleteHdPack(pack.id)),
+                    .on_press(Message::DeleteHdPack(del_id)),
             );
         }
 
+        let toggle_id = pack.id.clone();
         row_el = row_el.push(
             toggler(installed)
                 .style(theme::cosmic_toggler_style(p))
-                .on_toggle(move |v| Message::ToggleHdPack(pack.id, v)),
+                .on_toggle(move |v| Message::ToggleHdPack(toggle_id.clone(), v)),
         );
 
         pack_rows = pack_rows.push(row_el);

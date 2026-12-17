@@ -1,0 +1,123 @@
+[[mods]]
+id = "octoLoader"
+name = "OctoLoader"
+version = "latest"
+description = "Lightweight dlls.txt loader (recommended default; smooth on Linux)."
+recommended = true
+default_enabled = true
+repo_url = "https://github.com/JonasAlv/octoloader"
+download_url = "https://github.com/JonasAlv/octoloader/releases/latest/download/octoloader.exe"
+archive_kind = "direct_dll"
+extract_files = [["", "octoloader.exe"]]
+
+[[mods]]
+id = "dxvk"
+name = "dxvk"
+version = "v2.7.1"
+description = "Enables Vulkan based rendering mode for better performance."
+recommended = false
+repo_url = "https://github.com/doitsujin/dxvk"
+download_url = "https://github.com/doitsujin/dxvk/releases/download/v2.7.1/dxvk-2.7.1.tar.gz"
+archive_kind = "tar_gz"
+extract_files = [["dxvk-2.7.1/x32/d3d9.dll", "d3d9.dll"]]
+
+[[mods]]
+id = "nampower"
+name = "nampower"
+version = "v4.6.2"
+description = "A client modification that minimizes your input lag if you have higher latency (includes NampowerSettings addon)."
+recommended = true
+default_enabled = true
+repo_url = "https://github.com/Emyrk/nampower"
+dll_name = "nampower.dll"
+download_url = "https://github.com/Emyrk/nampower/releases/download/v4.6.2/nampower.dll"
+archive_kind = "direct_dll"
+extract_files = [["", "nampower.dll"]]
+
+[mods.companion_addon]
+name = "NampowerSettings"
+git_url = "https://git.octowow.st/git/shaga/NampowerSettings.git"
+branch = "master"
+
+[[mods]]
+id = "multiMonitorFix"
+name = "no1600x1200"
+version = "0.2"
+description = "Fix for larger resolutions or multi monitor setups."
+recommended = false
+repo_url = "https://github.com/Mates1500/VanillaMultiMonitorFix"
+dll_name = "VanillaMultiMonitorFix.dll"
+download_url = "https://github.com/Mates1500/VanillaMultiMonitorFix/releases/download/0.2/release.zip"
+archive_kind = "zip"
+extract_files = [["VanillaMultiMonitorFix.dll", "VanillaMultiMonitorFix.dll"]]
+
+[[mods]]
+id = "classicApi"
+name = "ClassicAPI"
+version = "v1.15.16"
+description = "Backports 550+ modern WoW API functions, 50+ events, and Lua 5.1 into the 1.12 client, so modern addons run with little or no change."
+recommended = true
+default_enabled = true
+repo_url = "https://github.com/brues-code/ClassicAPI"
+dll_name = "ClassicAPI.dll"
+download_url = "https://github.com/brues-code/ClassicAPI/releases/download/v1.15.16/ClassicAPI.dll"
+archive_kind = "direct_dll"
+extract_files = [["", "ClassicAPI.dll"]]
+sha256 = "e34886fb9725b9059375a5c37bff81ce220633c4e2c39719ef3223a6b8fc703d"
+
+[[mods]]
+id = "unitXp"
+name = "unitXp"
+version = "v89"
+description = "An attempt to make Vanilla 1.12 modern (includes UnitXP_SP3_Addon)."
+recommended = true
+default_enabled = true
+repo_url = "https://codeberg.org/konaka/UnitXP_SP3"
+dll_name = "UnitXP_SP3.dll"
+download_url = "https://codeberg.org/konaka/UnitXP_SP3/releases/download/v89/UnitXP_SP3%20v89.zip"
+archive_kind = "zip"
+extract_files = [["UnitXP_SP3.dll", "UnitXP_SP3.dll"]]
+
+[mods.companion_addon]
+name = "UnitXP_SP3_Addon"
+git_url = "https://git.octowow.st/git/shaga/UnitXP_SP3_Addon.git"
+branch = "main"
+
+[[mods]]
+id = "vanillaFixes"
+name = "vanillaFixes"
+version = "v1.5.3"
+description = "A client modification that eliminates stutter and animation lag."
+recommended = false
+repo_url = "https://github.com/hannesmann/vanillafixes"
+download_url = "https://github.com/hannesmann/vanillafixes/releases/download/v1.5.3/vanillafixes-1.5.3.zip"
+archive_kind = "zip"
+extract_files = [["VfPatcher.dll", "VfPatcher.dll"], ["VanillaFixes.exe", "VanillaFixes.exe"]]
+
+[[mods]]
+id = "vanillaHelpers"
+name = "vanillaHelpers"
+version = "v1.1.2"
+description = "Utility library that might be required by other patches and addons."
+recommended = false
+repo_url = "https://github.com/isfir/VanillaHelpers"
+dll_name = "VanillaHelpers.dll"
+download_url = "https://github.com/isfir/VanillaHelpers/releases/download/v1.1.2/VanillaHelpers.dll"
+archive_kind = "direct_dll"
+extract_files = [["", "VanillaHelpers.dll"]]
+
+[[mods]]
+id = "weaponDraw"
+name = "WeaponDraw"
+version = "v1.0"
+description = "Restores sheathe animations and sounds for remote players and attack starts (includes WeaponDraw addon)."
+recommended = false
+repo_url = "https://github.com/celguar/weapon-draw-mod"
+dll_name = "weapondraw.dll"
+download_url = "https://github.com/celguar/weapon-draw-mod/releases/download/v1.0/weapondraw.dll"
+archive_kind = "direct_dll"
+extract_files = [["", "weapondraw.dll"]]
+
+[mods.companion_addon]
+name = "WeaponDraw"
+zip_url = "https://github.com/celguar/weapon-draw-mod/releases/download/v1.0/WeaponDraw.zip"
