@@ -486,17 +486,36 @@ fn desktop_file_path() -> anyhow::Result<PathBuf> {
         .join("octolauncher.desktop"))
 }
 
-fn cleanup_old_icons(config_dir: &Path, keep_name: Option<&str>) {
-    let Ok(entries) = std::fs::read_dir(config_dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        let is_icon = name == "icon.png" || (name.starts_with("icon-") && name.ends_with(".png"));
-        if is_icon && keep_name != Some(name.as_str()) {
-            let _ = std::fs::remove_file(entry.path());
+fn icon_cache_dir() -> anyhow::Result<PathBuf> {
+    Ok(crate::config::app_config_dir()?.join("icons"))
+}
+
+fn refresh_desktop_caches(apps_dir: Option<&Path>) {
+    let apps = apps_dir.map(Path::to_path_buf);
+    std::thread::spawn(move || {
+        if let Some(dir) = apps {
+            let _ = std::process::Command::new("update-desktop-database")
+                .arg(&dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
-    }
+        // Rebuild KDE's sycoca cache so Kickoff/Kicker picks up updated Icon= paths immediately.
+        if which("kbuildsycoca6") {
+            let _ = std::process::Command::new("kbuildsycoca6")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        } else if which("kbuildsycoca5") {
+            let _ = std::process::Command::new("kbuildsycoca5")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    });
 }
 
 fn write_desktop_file(icon_path: &Path) -> anyhow::Result<()> {
@@ -521,6 +540,7 @@ fn write_desktop_file(icon_path: &Path) -> anyhow::Result<()> {
     let tmp = desktop_path.with_extension("desktop.tmp");
     std::fs::write(&tmp, content)?;
     std::fs::rename(&tmp, &desktop_path)?;
+    refresh_desktop_caches(desktop_path.parent());
     Ok(())
 }
 
@@ -531,22 +551,21 @@ pub fn is_desktop_entry_installed() -> bool {
 pub fn sync_desktop_icon(rgba: &[u8], size: u32) -> anyhow::Result<PathBuf> {
     use sha2::{Digest, Sha256};
 
-    let config_dir = crate::config::app_config_dir()?;
-    std::fs::create_dir_all(&config_dir)?;
+    let icons_dir = icon_cache_dir()?;
+    std::fs::create_dir_all(&icons_dir)?;
     let png = super::encode_png_rgba(rgba, size)?;
     let digest = Sha256::digest(&png);
     let short_hash = hex::encode(&digest[..4]);
     let file_name = format!("icon-{short_hash}.png");
-    let icon_path = config_dir.join(&file_name);
+    let icon_path = icons_dir.join(&file_name);
 
     if !icon_path.is_file() {
-        let tmp = config_dir.join(format!("{file_name}.tmp"));
+        let tmp = icons_dir.join(format!("{file_name}.tmp"));
         std::fs::write(&tmp, &png)?;
         std::fs::rename(&tmp, &icon_path)?;
     }
-    cleanup_old_icons(&config_dir, Some(&file_name));
 
-    // Rewrite `.desktop` with the new icon filename so KDE/GNOME/COSMIC bust their icon cache.
+    // Rewrite `.desktop` with the new icon filename so KDE/GNOME/COSMIC/Walker bust their cache.
     if is_desktop_entry_installed() {
         write_desktop_file(&icon_path)?;
     }
@@ -562,10 +581,14 @@ pub fn remove_desktop_entry() -> anyhow::Result<()> {
     if let Ok(path) = desktop_file_path()
         && path.is_file()
     {
+        let parent = path.parent().map(Path::to_path_buf);
         std::fs::remove_file(&path)?;
+        refresh_desktop_caches(parent.as_deref());
     }
-    if let Ok(config_dir) = crate::config::app_config_dir() {
-        cleanup_old_icons(&config_dir, None);
+    if let Ok(icons_dir) = icon_cache_dir()
+        && icons_dir.is_dir()
+    {
+        let _ = std::fs::remove_dir_all(&icons_dir);
     }
     Ok(())
 }
