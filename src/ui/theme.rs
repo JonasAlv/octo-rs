@@ -409,11 +409,19 @@ pub fn outlined_button_style(p: Palette) -> impl Fn(&Theme, button::Status) -> b
 
 pub fn primary_pill_btn_style(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
+        if matches!(status, button::Status::Disabled) {
+            return button::Style {
+                background: Some(Background::Color(p.elevated)),
+                text_color: p.text_muted,
+                border: Border {
+                    color: p.divider,
+                    width: 1.0,
+                    radius: p.radii.control.into(),
+                },
+                ..Default::default()
+            };
+        }
         let bg = match status {
-            button::Status::Disabled => Color {
-                a: 0.45,
-                ..p.accent
-            },
             button::Status::Hovered => Color {
                 r: (p.accent.r + 0.06).min(1.0),
                 g: (p.accent.g + 0.06).min(1.0),

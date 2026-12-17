@@ -163,9 +163,17 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
         column![
             row![
                 text("Settings").size(18).color(p.text_primary),
+                text(format!("v{}", crate::core::self_update::CURRENT_VERSION))
+                    .size(12)
+                    .color(p.text_muted),
                 space::horizontal(),
+                button(text("Update launcher").size(12))
+                    .style(theme::outlined_button_style(p))
+                    .padding([6, 12])
+                    .on_press_maybe((!app.busy).then_some(Message::CheckLauncherUpdate)),
                 circle_btn(icons::CLOSE, p, Message::ToggleSettings(false)),
             ]
+            .spacing(8)
             .align_y(Alignment::Center),
             container(
                 row![

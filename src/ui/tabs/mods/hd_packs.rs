@@ -72,7 +72,7 @@ pub fn view<'a>(
         top_bar,
         row![
             tabler_icon(icons::WARNING, 14).color(p.text_secondary),
-            text("Toggling off keeps .mpq.disabled on disk; use Trash to delete files. Each file is SHA-256 verified.")
+            text("Toggling off keeps .mpq.disabled on disk; use Trash icon to delete files. Each file is SHA-256 verified.")
                 .size(12)
                 .color(p.text_secondary),
         ]

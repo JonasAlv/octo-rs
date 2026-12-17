@@ -277,7 +277,8 @@ const PATCH_Z: HdPackFile = HdPackFile {
     sha256: "505b6fadbbdcde4df0bc04077148eee3ac240798a599095f5c584f0df379db83",
 };
 
-const CORE_HD_FILES: &[HdPackFile] = &[PATCH_A, PATCH_C, PATCH_T, PATCH_F, PATCH_H, PATCH_Z];
+const CORE_HD_FILES: &[HdPackFile] = &[PATCH_A, PATCH_C, PATCH_T, PATCH_H, PATCH_Z];
+const LITTLE_EXTRA_LESS_FILES: &[HdPackFile] = &[PATCH_F];
 const WORLD_HD_FILES: &[HdPackFile] = &[PATCH_B, PATCH_D, PATCH_E];
 const GEAR_HD_FILES: &[HdPackFile] = &[PATCH_G];
 const UI_MAPS_HD_FILES: &[HdPackFile] = &[PATCH_I, PATCH_M];
@@ -361,7 +362,7 @@ pub const HD_PACKS: &[HdPackDef] = &[
         id: "octowow-hd-core",
         name: "OctoWoW HD Core (Characters & Creatures)",
         version: "v1.2.7",
-        size_label: "6 files · 4.4 GB",
+        size_label: "5 files · 4.4 GB",
         description: "Recommended base: HD character models, creatures/druid forms, textures, defect fixes, merged tables, and HDSwitch.",
         recommended: true,
         includes_hd_switch: true,
@@ -428,11 +429,21 @@ pub const HD_PACKS: &[HdPackDef] = &[
         files: ULTRA_HD_FILES,
     },
     HdPackDef {
+        id: "little-extra-less",
+        name: "Little Extra Less",
+        version: "v1.2.7",
+        size_label: "1 file · 53.4 MB",
+        description: "Slimmer A Little Extra Less female body models for Night Elf, Human, Troll, and High Elf women (Patch-F).",
+        recommended: false,
+        includes_hd_switch: false,
+        files: LITTLE_EXTRA_LESS_FILES,
+    },
+    HdPackDef {
         id: "little-extra",
         name: "Little Extra",
         version: "v1.2.7",
         size_label: "1 file · 49.3 MB",
-        description: "Original A Little Extra female body shapes instead of the slimmer Little Extra Less models.",
+        description: "Original A Little Extra female body models for Night Elf, Human, Troll, and High Elf women (Patch-X).",
         recommended: false,
         includes_hd_switch: false,
         files: LITTLE_EXTRA_FILES,
@@ -547,7 +558,6 @@ struct FileSyncCtx<'a> {
     client_dir: &'a Path,
     data_dir: &'a Path,
     client: &'a reqwest::Client,
-    pack_name: &'a str,
     cancel: &'a AtomicBool,
     cache: &'a HdManifestCache,
 }
@@ -571,18 +581,15 @@ fn resolve_file_source<'a>(
 async fn ensure_single_file<F>(
     ctx: &FileSyncCtx<'_>,
     file_def: &HdPackFile,
-    idx: usize,
-    total_files: usize,
-    on_progress: &mut F,
+    on_file_progress: F,
 ) -> Result<()>
 where
-    F: FnMut(HdPackProgress) + Send,
+    F: Fn(f32) + Send + Sync,
 {
     let FileSyncCtx {
         client_dir,
         data_dir,
         client,
-        pack_name,
         cancel,
         cache,
     } = *ctx;
@@ -608,13 +615,7 @@ where
             .await?
             .is_ok_and(|h| h.eq_ignore_ascii_case(&expected));
         if hash_ok {
-            on_progress(HdPackProgress {
-                pack_name: pack_name.to_string(),
-                file_name: file_def.install_as.to_string(),
-                file_idx: idx + 1,
-                file_total: total_files,
-                fraction: (idx + 1) as f32 / total_files.max(1) as f32,
-            });
+            on_file_progress(1.0);
             return Ok(());
         }
     }
@@ -645,7 +646,7 @@ where
         .unwrap_or(0);
     let mut downloaded = if resuming { existing_part } else { 0 };
 
-    let mut out = if resuming {
+    let raw_file = if resuming {
         tokio::fs::OpenOptions::new()
             .append(true)
             .open(&tmp)
@@ -653,6 +654,8 @@ where
     } else {
         tokio::fs::File::create(&tmp).await?
     };
+    let mut out = tokio::io::BufWriter::with_capacity(256 * 1024, raw_file);
+    let mut inline_hasher = (!resuming).then(Sha256::new);
 
     let mut stream = resp.bytes_stream();
     let mut last_tick = Instant::now();
@@ -662,6 +665,9 @@ where
             bail!("HD pack install cancelled");
         }
         let bytes = chunk?;
+        if let Some(ref mut hasher) = inline_hasher {
+            hasher.update(&bytes);
+        }
         out.write_all(&bytes).await?;
         downloaded += bytes.len() as u64;
 
@@ -672,20 +678,18 @@ where
             } else {
                 0.0
             };
-            on_progress(HdPackProgress {
-                pack_name: pack_name.to_string(),
-                file_name: file_def.install_as.to_string(),
-                file_idx: idx + 1,
-                file_total: total_files,
-                fraction: (idx as f32 + file_frac) / total_files.max(1) as f32,
-            });
+            on_file_progress(file_frac);
         }
     }
     out.flush().await?;
     drop(out);
 
-    let verify_tmp = tmp.clone();
-    let actual_hash = tokio::task::spawn_blocking(move || file_sha256(&verify_tmp)).await??;
+    let actual_hash = if let Some(hasher) = inline_hasher {
+        hex::encode(hasher.finalize())
+    } else {
+        let verify_tmp = tmp.clone();
+        tokio::task::spawn_blocking(move || file_sha256(&verify_tmp)).await??
+    };
     if !actual_hash.eq_ignore_ascii_case(expected_sha256) {
         let _ = tokio::fs::remove_file(&tmp).await;
         bail!(
@@ -699,14 +703,17 @@ where
         let _ = tokio::fs::remove_file(&current).await;
     }
     tokio::fs::rename(&tmp, &dest).await?;
+    on_file_progress(1.0);
     Ok(())
 }
+
+const MAX_CONCURRENT_HD_DOWNLOADS: usize = 3;
 
 pub async fn install_pack<F>(
     client_dir: &Path,
     pack: &HdPackDef,
     cancel: Arc<AtomicBool>,
-    mut on_progress: F,
+    on_progress: F,
 ) -> Result<()>
 where
     F: FnMut(HdPackProgress) + Send,
@@ -724,12 +731,39 @@ where
         client_dir,
         data_dir: &data_dir,
         client: &client,
-        pack_name: pack.name,
         cancel: &cancel,
         cache: &cache,
     };
-    for (idx, file_def) in pack.files.iter().enumerate() {
-        ensure_single_file(&ctx, file_def, idx, total_files, &mut on_progress).await?;
+
+    let progress_state = std::sync::Mutex::new((vec![0.0_f32; total_files], on_progress));
+    let mut stream = futures::stream::iter(pack.files.iter().copied().enumerate())
+        .map(|(idx, file_def)| {
+            let ctx = &ctx;
+            let progress_state = &progress_state;
+            let pack_name = pack.name;
+            async move {
+                ensure_single_file(ctx, &file_def, |file_frac| {
+                    if let Ok(mut guard) = progress_state.lock() {
+                        guard.0[idx] = file_frac;
+                        let sum: f32 = guard.0.iter().sum();
+                        let done = guard.0.iter().filter(|&&f| f >= 1.0).count();
+                        let overall = sum / total_files.max(1) as f32;
+                        (guard.1)(HdPackProgress {
+                            pack_name: pack_name.to_string(),
+                            file_name: file_def.install_as.to_string(),
+                            file_idx: done.min(total_files),
+                            file_total: total_files,
+                            fraction: overall.clamp(0.0, 1.0),
+                        });
+                    }
+                })
+                .await
+            }
+        })
+        .buffer_unordered(MAX_CONCURRENT_HD_DOWNLOADS);
+
+    while let Some(res) = stream.next().await {
+        res?;
     }
 
     if pack.includes_hd_switch {
@@ -748,7 +782,7 @@ pub async fn enable_single_file<F>(
     client_dir: &Path,
     file_def: &HdPackFile,
     cancel: Arc<AtomicBool>,
-    mut on_progress: F,
+    on_progress: F,
 ) -> Result<()>
 where
     F: FnMut(HdPackProgress) + Send,
@@ -763,11 +797,22 @@ where
         client_dir,
         data_dir: &data_dir,
         client: &client,
-        pack_name: file_def.label,
         cancel: &cancel,
         cache: &cache,
     };
-    ensure_single_file(&ctx, file_def, 0, 1, &mut on_progress).await
+    let cb = std::sync::Mutex::new(on_progress);
+    ensure_single_file(&ctx, file_def, |frac| {
+        if let Ok(mut guard) = cb.lock() {
+            guard(HdPackProgress {
+                pack_name: file_def.label.to_string(),
+                file_name: file_def.install_as.to_string(),
+                file_idx: usize::from(frac >= 1.0),
+                file_total: 1,
+                fraction: frac,
+            });
+        }
+    })
+    .await
 }
 
 pub fn disable_single_file(client_dir: &Path, install_as: &str) -> Result<()> {

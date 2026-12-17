@@ -145,6 +145,7 @@ impl OctoApp {
             }
             Message::CancelVerify => {
                 self.cancel_flag.store(true, Ordering::Relaxed);
+                self.mod_download_queue.clear();
                 self.status_line = "Cancelling update...".to_string();
                 Some(Task::none())
             }

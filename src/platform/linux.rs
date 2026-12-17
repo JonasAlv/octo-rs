@@ -504,7 +504,7 @@ fn write_desktop_file(icon_path: &Path) -> anyhow::Result<()> {
     if let Some(parent) = desktop_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let exe_path = std::env::current_exe().context("Could not determine launcher executable")?;
+    let exe_path = crate::core::self_update::current_binary_path()?;
     let content = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
@@ -578,7 +578,7 @@ where
     if !desktop_path.is_file() {
         return Ok(false);
     }
-    let exe_path = std::env::current_exe().context("Could not determine launcher executable")?;
+    let exe_path = crate::core::self_update::current_binary_path()?;
     let expected_exec = format!("Exec=\"{}\"", exe_path.display());
     if let Ok(raw) = std::fs::read_to_string(&desktop_path) {
         let exec_ok = raw.lines().any(|l| l.trim() == expected_exec);

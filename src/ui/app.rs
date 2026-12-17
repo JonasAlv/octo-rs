@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -80,6 +80,13 @@ pub enum ModsTab {
     HdPacks,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModQueueItem {
+    Mod(&'static str),
+    HdPack(&'static str),
+    HdFile(usize),
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     DragWindow,
@@ -105,6 +112,9 @@ pub enum Message {
     OpenLogFile,
     ToggleDesktopEntry,
     DesktopEntryDone(Result<bool, String>),
+    CheckLauncherUpdate,
+    LauncherUpdateProgress(f32),
+    LauncherUpdateDone(Result<crate::core::self_update::UpdateOutcome, String>),
     SelectServer(ServerKind),
     SelectLocale(ClientLocale),
     SelectProton(String),
@@ -230,6 +240,7 @@ pub struct OctoApp {
     pub(super) custom_dlls: Vec<String>,
     pub(super) has_vanilla_fixes: bool,
     pub(super) hd_disk_state: crate::core::hd_packs::HdDiskState,
+    pub(super) mod_download_queue: VecDeque<ModQueueItem>,
     pub(super) desktop_entry_installed: bool,
     pub(super) show_hd_pack_config: bool,
     pub(super) show_custom_addon: bool,
@@ -326,6 +337,7 @@ impl OctoApp {
             custom_dlls: Vec::new(),
             has_vanilla_fixes: false,
             hd_disk_state: crate::core::hd_packs::HdDiskState::default(),
+            mod_download_queue: VecDeque::new(),
             desktop_entry_installed: platform::is_desktop_entry_installed(),
             show_hd_pack_config: false,
             show_custom_addon: false,
@@ -343,6 +355,14 @@ impl OctoApp {
         let mut tasks = vec![
             open_task.map(Message::WindowOpened),
             Task::done(Message::LoadNews),
+            Task::perform(
+                async {
+                    let _ =
+                        tokio::task::spawn_blocking(crate::core::self_update::cleanup_old_binary)
+                            .await;
+                },
+                |_| Message::Noop,
+            ),
         ];
         if pending_artwork.is_some() {
             tasks.push(Task::done(Message::LoadArtworks));

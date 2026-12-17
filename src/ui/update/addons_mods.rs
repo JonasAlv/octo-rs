@@ -3,9 +3,25 @@ use iced::Task;
 use crate::core::addons;
 use crate::core::hd_packs::{self, ALL_INDIVIDUAL_FILES, HD_PACKS};
 use crate::core::mods::{self, BUILTIN_MODS};
-use crate::ui::app::{Message, OctoApp};
+use crate::ui::app::{Message, ModQueueItem, OctoApp};
 
 impl OctoApp {
+    fn drain_mod_download_queue(&mut self) -> Task<Message> {
+        if self.busy || self.cancel_flag.load(std::sync::atomic::Ordering::Relaxed) {
+            return Task::none();
+        }
+        let Some(next) = self.mod_download_queue.pop_front() else {
+            return Task::none();
+        };
+        let msg = match next {
+            ModQueueItem::Mod(id) => Message::ToggleMod(id, true),
+            ModQueueItem::HdPack(id) => Message::ToggleHdPack(id, true),
+            ModQueueItem::HdFile(idx) => Message::ToggleHdFile(idx, true),
+        };
+        self.handle_addons_mods_message(msg)
+            .unwrap_or_else(Task::none)
+    }
+
     pub(in crate::ui) fn handle_addons_mods_message(
         &mut self,
         message: Message,
@@ -151,6 +167,18 @@ impl OctoApp {
                 self.persist();
 
                 if enable {
+                    if self.busy {
+                        let item = ModQueueItem::Mod(id);
+                        if !self.mod_download_queue.contains(&item) {
+                            self.mod_download_queue.push_back(item);
+                        }
+                        self.status_line = format!(
+                            "Queued {} ({} in queue)...",
+                            def.name,
+                            self.mod_download_queue.len()
+                        );
+                        return Some(Task::none());
+                    }
                     let needs_vf = !self.prefs.use_octoloader
                         && def.dll_name.is_some()
                         && !std::path::Path::new(&dir)
@@ -238,7 +266,7 @@ impl OctoApp {
                     Ok(msg) => self.status_line = msg,
                     Err(err) => self.status_line = format!("Mod error: {err}"),
                 }
-                Some(Task::none())
+                Some(self.drain_mod_download_queue())
             }
             Message::SetModsTab(tab) => {
                 self.mods_tab = tab;
@@ -292,7 +320,15 @@ impl OctoApp {
                     return Some(Task::none());
                 }
                 if self.busy {
-                    self.status_line = "Wait for the current operation to finish.".to_string();
+                    let item = ModQueueItem::HdPack(id);
+                    if !self.mod_download_queue.contains(&item) {
+                        self.mod_download_queue.push_back(item);
+                    }
+                    self.status_line = format!(
+                        "Queued {} ({} in queue)...",
+                        pack.name,
+                        self.mod_download_queue.len()
+                    );
                     return Some(Task::none());
                 }
                 self.busy = true;
@@ -362,7 +398,15 @@ impl OctoApp {
                     return Some(Task::none());
                 }
                 if self.busy {
-                    self.status_line = "Wait for the current operation to finish.".to_string();
+                    let item = ModQueueItem::HdFile(idx);
+                    if !self.mod_download_queue.contains(&item) {
+                        self.mod_download_queue.push_back(item);
+                    }
+                    self.status_line = format!(
+                        "Queued {} ({} in queue)...",
+                        file_def.install_as,
+                        self.mod_download_queue.len()
+                    );
                     return Some(Task::none());
                 }
                 self.busy = true;
@@ -429,7 +473,7 @@ impl OctoApp {
                     Ok(msg) => self.status_line = msg,
                     Err(err) => self.status_line = format!("HD pack error: {err}"),
                 }
-                Some(Task::none())
+                Some(self.drain_mod_download_queue())
             }
             _ => None,
         }

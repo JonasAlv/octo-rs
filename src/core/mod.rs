@@ -6,5 +6,6 @@ pub mod launcher;
 pub mod mods;
 pub mod news;
 pub mod patcher;
+pub mod self_update;
 pub mod torrent;
 pub mod updater;

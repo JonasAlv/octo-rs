@@ -215,6 +215,47 @@ impl OctoApp {
                 }
                 Some(Task::none())
             }
+            Message::CheckLauncherUpdate => {
+                if self.busy {
+                    return Some(Task::none());
+                }
+                self.busy = true;
+                self.progress = Some(0.0);
+                self.status_line = "Checking for launcher updates...".to_string();
+                Some(Task::stream(iced::stream::channel(
+                    16,
+                    move |mut output: futures::channel::mpsc::Sender<Message>| async move {
+                        let res = crate::core::self_update::check_and_apply_update(|frac| {
+                            let _ = output.try_send(Message::LauncherUpdateProgress(frac));
+                        })
+                        .await
+                        .map_err(|e| e.to_string());
+                        let _ = output.send(Message::LauncherUpdateDone(res)).await;
+                    },
+                )))
+            }
+            Message::LauncherUpdateProgress(frac) => {
+                self.progress = Some(frac);
+                self.status_line = format!("Downloading launcher update ({:.0}%)...", frac * 100.0);
+                Some(Task::none())
+            }
+            Message::LauncherUpdateDone(res) => {
+                self.busy = false;
+                self.progress = None;
+                match res {
+                    Ok(crate::core::self_update::UpdateOutcome::UpToDate(tag)) => {
+                        self.status_line = format!("Launcher is up to date ({tag}).");
+                        Some(Task::none())
+                    }
+                    Ok(crate::core::self_update::UpdateOutcome::UpdatedAndRestarted) => {
+                        Some(iced::exit())
+                    }
+                    Err(err) => {
+                        self.status_line = format!("Launcher update failed: {err}");
+                        Some(Task::none())
+                    }
+                }
+            }
             Message::SelectServer(s) => {
                 self.prefs.server = s;
                 self.persist();
