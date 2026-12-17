@@ -130,7 +130,7 @@ pub const BUILTIN_MODS: &[ModDefinition] = &[
         name: "unitXp",
         version: "v89",
         description: "An attempt to make Vanilla 1.12 modern (includes UnitXP_SP3_Addon).",
-        recommended: false,
+        recommended: true,
         repo_url: "https://codeberg.org/konaka/UnitXP_SP3",
         dll_name: Some("UnitXP_SP3.dll"),
         download_url: "https://codeberg.org/konaka/UnitXP_SP3/releases/download/v89/UnitXP_SP3%20v89.zip",

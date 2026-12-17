@@ -469,6 +469,24 @@ impl OctoApp {
                 self.busy = false;
                 self.progress = None;
                 self.refresh_mod_disk_state();
+                if res.is_ok()
+                    && self
+                        .custom_dlls
+                        .iter()
+                        .any(|d| d.eq_ignore_ascii_case("VanillaHelpers.dll"))
+                    && !self
+                        .prefs
+                        .mods
+                        .get("vanillaHelpers")
+                        .is_some_and(|m| m.enabled)
+                {
+                    self.prefs
+                        .mods
+                        .entry("vanillaHelpers".to_string())
+                        .or_default()
+                        .enabled = true;
+                    self.persist();
+                }
                 match res {
                     Ok(msg) => self.status_line = msg,
                     Err(err) => self.status_line = format!("HD pack error: {err}"),

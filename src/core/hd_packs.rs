@@ -708,6 +708,62 @@ where
 }
 
 const MAX_CONCURRENT_HD_DOWNLOADS: usize = 3;
+const PATCH_T_STANDARD_BACKUP: &str = "patch-T.mpq.standard";
+const PATCH_T_ULTRA_BACKUP: &str = "patch-T.mpq.ultra";
+
+fn is_ultra_active(client_dir: &Path) -> bool {
+    is_file_active(client_dir, "patch-U.mpq") || is_file_active(client_dir, "Patch-V.mpq")
+}
+
+async fn prepare_patch_t_for_pack(
+    client_dir: &Path,
+    data_dir: &Path,
+    pack_id: &str,
+    cache: &HdManifestCache,
+) -> Result<()> {
+    if pack_id == "ultra-hd" {
+        let active_t = resolve_path_ci(client_dir, &["Data", "patch-T.mpq"]);
+        let (_, ultra_sha) = resolve_file_source(cache, &ULTRA_HD_FILES[0]);
+        if active_t.is_file() {
+            let check_path = active_t.clone();
+            let expected = ultra_sha.to_string();
+            let is_already_ultra = tokio::task::spawn_blocking(move || file_sha256(&check_path))
+                .await?
+                .is_ok_and(|h| h.eq_ignore_ascii_case(&expected));
+            if !is_already_ultra {
+                let backup = data_dir.join(PATCH_T_STANDARD_BACKUP);
+                let _ = tokio::fs::rename(&active_t, &backup).await;
+            }
+        }
+        let parked_ultra = resolve_path_ci(client_dir, &["Data", PATCH_T_ULTRA_BACKUP]);
+        let current_t = resolve_path_ci(client_dir, &["Data", "patch-T.mpq"]);
+        if parked_ultra.is_file() && !current_t.is_file() {
+            let _ = tokio::fs::rename(&parked_ultra, data_dir.join("patch-T.mpq")).await;
+        }
+    } else if pack_id == "octowow-hd-core" && !is_ultra_active(client_dir) {
+        let parked_std = resolve_path_ci(client_dir, &["Data", PATCH_T_STANDARD_BACKUP]);
+        let current_t = resolve_path_ci(client_dir, &["Data", "patch-T.mpq"]);
+        if parked_std.is_file() && !current_t.is_file() {
+            let _ = tokio::fs::rename(&parked_std, data_dir.join("patch-T.mpq")).await;
+        }
+    }
+    Ok(())
+}
+
+async fn ensure_vanilla_helpers_enabled(client_dir: &Path) -> Result<()> {
+    let dll = resolve_path_ci(client_dir, &["VanillaHelpers.dll"]);
+    if dll.is_file() {
+        crate::core::mods::set_dll_enabled(client_dir, "VanillaHelpers.dll", true)?;
+        return Ok(());
+    }
+    if let Some(def) = crate::core::mods::BUILTIN_MODS
+        .iter()
+        .find(|m| m.id == "vanillaHelpers")
+    {
+        crate::core::mods::install_mod(client_dir, def).await?;
+    }
+    Ok(())
+}
 
 pub async fn install_pack<F>(
     client_dir: &Path,
@@ -724,9 +780,21 @@ where
     let client = reqwest::Client::builder()
         .user_agent("octo-rs/0.1")
         .build()?;
-    let total_files = pack.files.len();
-
     let cache = load_hd_cache_file();
+    prepare_patch_t_for_pack(client_dir, &data_dir, pack.id, &cache).await?;
+
+    let files_to_sync: Vec<HdPackFile> = pack
+        .files
+        .iter()
+        .copied()
+        .filter(|f| {
+            !(pack.id == "octowow-hd-core"
+                && f.install_as.eq_ignore_ascii_case("patch-T.mpq")
+                && is_ultra_active(client_dir))
+        })
+        .collect();
+    let total_files = files_to_sync.len();
+
     let ctx = FileSyncCtx {
         client_dir,
         data_dir: &data_dir,
@@ -736,7 +804,7 @@ where
     };
 
     let progress_state = std::sync::Mutex::new((vec![0.0_f32; total_files], on_progress));
-    let mut stream = futures::stream::iter(pack.files.iter().copied().enumerate())
+    let mut stream = futures::stream::iter(files_to_sync.into_iter().enumerate())
         .map(|(idx, file_def)| {
             let ctx = &ctx;
             let progress_state = &progress_state;
@@ -773,6 +841,10 @@ where
             cache.switch_zip_url.as_str()
         };
         install_hd_switch(client_dir, &client, zip_url).await?;
+    }
+
+    if pack.includes_hd_switch || pack.id == "ultra-hd" {
+        ensure_vanilla_helpers_enabled(client_dir).await?;
     }
 
     Ok(())
@@ -890,7 +962,28 @@ async fn install_hd_switch(
 }
 
 pub fn disable_pack(client_dir: &Path, pack: &HdPackDef) -> Result<()> {
+    if pack.id == "ultra-hd" {
+        disable_single_file(client_dir, "patch-U.mpq")?;
+        disable_single_file(client_dir, "Patch-V.mpq")?;
+        let active_t = resolve_path_ci(client_dir, &["Data", "patch-T.mpq"]);
+        let data_dir = resolve_path_ci(client_dir, &["Data"]);
+        if active_t.is_file() {
+            std::fs::rename(&active_t, data_dir.join(PATCH_T_ULTRA_BACKUP))?;
+        }
+        let parked_std = resolve_path_ci(client_dir, &["Data", PATCH_T_STANDARD_BACKUP]);
+        if parked_std.is_file() {
+            std::fs::rename(&parked_std, data_dir.join("patch-T.mpq"))?;
+        }
+        return Ok(());
+    }
+    let ultra_on = is_ultra_active(client_dir);
     for file_def in pack.files {
+        if pack.id == "octowow-hd-core"
+            && ultra_on
+            && file_def.install_as.eq_ignore_ascii_case("patch-T.mpq")
+        {
+            continue;
+        }
         disable_single_file(client_dir, file_def.install_as)?;
     }
     if pack.includes_hd_switch {
@@ -900,7 +993,42 @@ pub fn disable_pack(client_dir: &Path, pack: &HdPackDef) -> Result<()> {
 }
 
 pub fn delete_pack(client_dir: &Path, pack: &HdPackDef) -> Result<()> {
+    if pack.id == "ultra-hd" {
+        delete_single_file(client_dir, "patch-U.mpq")?;
+        delete_single_file(client_dir, "Patch-V.mpq")?;
+        let parked_ultra = resolve_path_ci(client_dir, &["Data", PATCH_T_ULTRA_BACKUP]);
+        if parked_ultra.is_file() {
+            std::fs::remove_file(&parked_ultra)?;
+        }
+        let active_t = resolve_path_ci(client_dir, &["Data", "patch-T.mpq"]);
+        let parked_std = resolve_path_ci(client_dir, &["Data", PATCH_T_STANDARD_BACKUP]);
+        let data_dir = resolve_path_ci(client_dir, &["Data"]);
+        if parked_std.is_file() {
+            if active_t.is_file() {
+                std::fs::remove_file(&active_t)?;
+            }
+            std::fs::rename(&parked_std, data_dir.join("patch-T.mpq"))?;
+        } else if active_t.is_file() {
+            let cache = load_hd_cache_file();
+            let (_, ultra_sha) = resolve_file_source(&cache, &ULTRA_HD_FILES[0]);
+            if file_sha256(&active_t).is_ok_and(|h| h.eq_ignore_ascii_case(ultra_sha)) {
+                std::fs::remove_file(&active_t)?;
+            }
+        }
+        return Ok(());
+    }
+    let ultra_on = is_ultra_active(client_dir);
     for file_def in pack.files {
+        if pack.id == "octowow-hd-core"
+            && ultra_on
+            && file_def.install_as.eq_ignore_ascii_case("patch-T.mpq")
+        {
+            let parked_std = resolve_path_ci(client_dir, &["Data", PATCH_T_STANDARD_BACKUP]);
+            if parked_std.is_file() {
+                std::fs::remove_file(&parked_std)?;
+            }
+            continue;
+        }
         delete_single_file(client_dir, file_def.install_as)?;
     }
     if pack.includes_hd_switch {

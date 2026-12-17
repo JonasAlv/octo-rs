@@ -321,7 +321,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         let mut mods = HashMap::new();
-        for id in ["octoLoader", "nampower", "classicApi"] {
+        for id in ["octoLoader", "nampower", "classicApi", "unitXp"] {
             mods.insert(
                 id.to_string(),
                 ModState {
