@@ -31,8 +31,8 @@ mkdir -p \
 
 cp "$ROOT_DIR/target/release/octolauncher" "$APPDIR/usr/bin/octolauncher"
 chmod 0755 "$APPDIR/usr/bin/octolauncher"
-cp "$ROOT_DIR/assets/octolauncher.png" "$APPDIR/octolauncher.png"
-cp "$ROOT_DIR/assets/octolauncher.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/octolauncher.png"
+cp "$ROOT_DIR/assets/icons/octolauncher.png" "$APPDIR/octolauncher.png"
+cp "$ROOT_DIR/assets/icons/octolauncher.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/octolauncher.png"
 
 cat > "$APPDIR/usr/share/metainfo/io.github.jonasalv.octolauncher.appdata.xml" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

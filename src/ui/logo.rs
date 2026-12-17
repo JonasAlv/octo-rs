@@ -5,10 +5,10 @@ use resvg::{tiny_skia, usvg};
 use crate::config::{LogoStyle, TrayIconStyle};
 use crate::ui::theme::Palette;
 
-const OCTO_LOGO_SVG: &str = include_str!("../../assets/octowow_logo.svg");
-const OCTO_SILHOUETTE_SVG: &str = include_str!("../../assets/octopus_silhouette.svg");
-const CUTE_OCTO_SVG: &str = include_str!("../../assets/cute_octopus.svg");
-const PINK_STICKER_SVG: &str = include_str!("../../assets/pink_octopus_sticker.svg");
+const OCTO_LOGO_SVG: &str = include_str!("../../assets/icons/octowow_logo.svg");
+const OCTO_SILHOUETTE_SVG: &str = include_str!("../../assets/icons/octopus_silhouette.svg");
+const CUTE_OCTO_SVG: &str = include_str!("../../assets/icons/cute_octopus.svg");
+const PINK_STICKER_SVG: &str = include_str!("../../assets/icons/pink_octopus_sticker.svg");
 
 fn color_hex(c: Color) -> String {
     let r = (c.r.clamp(0.0, 1.0) * 255.0).round() as u8;

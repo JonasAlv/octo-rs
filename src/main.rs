@@ -174,7 +174,7 @@ fn main() -> iced::Result {
         .theme(OctoApp::theme)
         .subscription(OctoApp::subscription)
         .antialiasing(true)
-        .font(include_bytes!("../assets/tabler-icons.ttf"));
+        .font(include_bytes!("../assets/fonts/tabler-icons.ttf"));
     for font_bytes in ui::theme::TITLE_FONT_BYTES {
         app = app.font(*font_bytes);
     }
