@@ -1,4 +1,4 @@
-use iced::{Color, window};
+use egui::{Color32, IconData};
 use resvg::{tiny_skia, usvg};
 
 use crate::config::{LogoStyle, TrayIconStyle};
@@ -9,14 +9,11 @@ const OCTO_SILHOUETTE_SVG: &str = include_str!("../../assets/icons/octopus_silho
 const CUTE_OCTO_SVG: &str = include_str!("../../assets/icons/cute_octopus.svg");
 const PINK_STICKER_SVG: &str = include_str!("../../assets/icons/pink_octopus_sticker.svg");
 
-fn color_hex(c: Color) -> String {
-    let r = (c.r.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let g = (c.g.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let b = (c.b.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{r:02x}{g:02x}{b:02x}")
+fn color_hex(c: Color32) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
 }
 
-fn tinted_svg(style: LogoStyle, color: Color) -> String {
+fn tinted_svg(style: LogoStyle, color: Color32) -> String {
     let raw = match style {
         LogoStyle::Octopus => OCTO_LOGO_SVG,
         LogoStyle::Silhouette => OCTO_SILHOUETTE_SVG,
@@ -27,7 +24,7 @@ fn tinted_svg(style: LogoStyle, color: Color) -> String {
 }
 
 /// Rasterizes the vector octopus SVG into a straight-RGBA buffer at `size`x`size`.
-pub fn render_octopus_rgba(color: Color, style: LogoStyle, size: u32) -> Vec<u8> {
+pub fn render_octopus_rgba(color: Color32, style: LogoStyle, size: u32) -> Vec<u8> {
     let svg_markup = tinted_svg(style, color);
     let Ok(tree) = usvg::Tree::from_data(svg_markup.as_bytes(), &usvg::Options::default()) else {
         return vec![0u8; (size * size * 4) as usize];
@@ -60,9 +57,12 @@ pub fn render_octopus_rgba(color: Color, style: LogoStyle, size: u32) -> Vec<u8>
     rgba
 }
 
-pub fn crest_window_icon(palette: Palette, style: LogoStyle, size: u32) -> Option<window::Icon> {
-    let rgba = render_octopus_rgba(palette.accent, style, size);
-    window::icon::from_rgba(rgba, size, size).ok()
+pub fn crest_window_icon(palette: Palette, style: LogoStyle, size: u32) -> IconData {
+    IconData {
+        rgba: render_octopus_rgba(palette.accent, style, size),
+        width: size,
+        height: size,
+    }
 }
 
 pub fn render_tray_rgba(
@@ -75,9 +75,9 @@ pub fn render_tray_rgba(
         TrayIconStyle::Accent => palette.accent,
         TrayIconStyle::Monochrome => {
             if crate::platform::detect_system_dark() {
-                Color::from_rgb(0.76, 0.77, 0.80)
+                Color32::from_rgb(194, 196, 204)
             } else {
-                Color::from_rgb(0.20, 0.20, 0.24)
+                Color32::from_rgb(51, 51, 61)
             }
         }
     };

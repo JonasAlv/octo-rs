@@ -104,22 +104,12 @@ pub fn load_embedded_theme(theme: LauncherTheme) -> anyhow::Result<ThemeSpec> {
     Ok(spec)
 }
 
-/// Loads a theme spec, checking an optional user override in
-/// `<config_dir>/themes/<id>.toml` before falling back to the embedded TOML.
+/// Loads an embedded theme spec (dev-only built-in themes).
 pub fn load_theme_spec(theme: LauncherTheme) -> ThemeSpec {
     let id = match theme {
         LauncherTheme::Warcraft => "warcraft",
         LauncherTheme::ModernSolid => "modern_solid",
     };
-    if let Ok(dir) = crate::config::app_config_dir() {
-        let override_path = dir.join("themes").join(format!("{id}.toml"));
-        if override_path.is_file()
-            && let Ok(raw) = std::fs::read_to_string(&override_path)
-            && let Ok(spec) = toml::from_str::<ThemeSpec>(&raw)
-        {
-            return spec;
-        }
-    }
     let spec = load_embedded_theme(theme).unwrap_or_else(|e| {
         tracing::error!("Failed to parse embedded theme '{id}': {e}");
         // Should never happen — validated by unit tests.

@@ -1,120 +1,88 @@
-use iced::{Task, window};
+use egui::ViewportCommand;
 
-use crate::ui::app::{Message, OctoApp, Tab, main_window_settings};
+use crate::ui::app::{Message, OctoApp};
 use crate::ui::logo::crest_window_icon;
-use crate::ui::tray::{AppTray, TrayAction};
+use crate::ui::task::UiTask as Task;
+use crate::ui::tray::TrayAction;
 
 impl OctoApp {
-    pub(in crate::ui) fn handle_window_message(
-        &mut self,
-        message: Message,
-    ) -> Option<Task<Message>> {
-        match message {
-            Message::DragWindow => Some(window::oldest().map(Message::WindowDragReady)),
-            Message::ResizeWindow(dir) => {
-                Some(window::oldest().map(move |id| Message::WindowResizeReady(dir, id)))
+    pub(in crate::ui) fn handle_window_message(&mut self, msg: Message) -> Option<Task<Message>> {
+        match msg {
+            Message::DragWindow => {
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                }
+                Some(Task::none())
             }
-            Message::MinimizeWindow => Some(window::oldest().map(Message::WindowMinimizeReady)),
+            Message::MinimizeWindow => {
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+                }
+                Some(Task::none())
+            }
             Message::ToggleMaximizeWindow => {
-                Some(window::oldest().map(Message::WindowMaximizeReady))
-            }
-            Message::CloseWindow => Some(iced::exit()),
-            Message::WindowDragReady(Some(id)) => Some(window::drag(id)),
-            Message::WindowResizeReady(dir, Some(id)) => Some(window::drag_resize(id, dir)),
-            Message::WindowMinimizeReady(Some(id)) => Some(window::minimize(id, true)),
-            Message::WindowMaximizeReady(Some(id)) => {
                 self.is_maximized = !self.is_maximized;
-                Some(window::toggle_maximize(id))
-            }
-            Message::WindowIconReady(Some(id)) => {
-                if let Some(icon) = crest_window_icon(self.palette, self.prefs.logo_style, 64) {
-                    Some(window::set_icon(id, icon))
-                } else {
-                    Some(Task::none())
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.send_viewport_cmd(ViewportCommand::Maximized(self.is_maximized));
                 }
+                Some(Task::none())
             }
-            Message::WindowOpened(id) => {
-                self.main_window = Some(id);
-                self.window_hidden = false;
-                self.is_maximized = false;
-                if let Some(ref tray) = self.tray {
-                    tray.set_visible(true);
+            Message::CloseWindow => {
+                self.quit_requested = true;
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
                 }
-                Some(window::gain_focus(id))
+                Some(Task::none())
+            }
+            Message::SyncWindowIcon => {
+                if let Some(ctx) = &self.egui_ctx {
+                    let icon = crest_window_icon(self.palette, self.prefs.logo_style, 64);
+                    ctx.send_viewport_cmd(ViewportCommand::Icon(Some(std::sync::Arc::new(icon))));
+                }
+                Some(Task::none())
             }
             Message::WindowShowReady => {
-                if let Some(id) = self.main_window {
-                    self.window_hidden = false;
-                    if let Some(ref tray) = self.tray {
-                        tray.set_visible(true);
-                    }
-                    return Some(window::gain_focus(id));
-                }
-                let (id, open_task) =
-                    window::open(main_window_settings(self.palette, self.prefs.logo_style));
-                self.main_window = Some(id);
                 self.window_hidden = false;
-                if let Some(ref tray) = self.tray {
+                if let Some(tray) = &self.tray {
                     tray.set_visible(true);
                 }
-                Some(open_task.map(Message::WindowOpened))
+                if let Some(ctx) = &self.egui_ctx {
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                Some(Task::none())
             }
-            Message::WindowHideToTrayReady(opt_id) => {
-                let target = opt_id.or(self.main_window);
-                self.main_window = None;
-                self.window_hidden = true;
-                if let Some(ref tray) = self.tray {
-                    tray.set_visible(false);
+            Message::WindowHideToTray => {
+                if self.tray.is_some() {
+                    self.window_hidden = true;
+                    if let Some(tray) = &self.tray {
+                        tray.set_visible(false);
+                    }
+                    if let Some(ctx) = &self.egui_ctx {
+                        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+                    }
                 }
-                if let Some(id) = target {
-                    Some(window::close(id))
-                } else {
-                    Some(Task::none())
-                }
+                Some(Task::none())
             }
             Message::PollTray => {
-                if let Some(action) = self.tray.as_ref().and_then(AppTray::poll_action) {
-                    match action {
-                        TrayAction::ToggleVisibility => {
-                            if self.window_hidden || self.main_window.is_none() {
-                                return self.handle_window_message(Message::WindowShowReady);
+                if let Some(tray) = &self.tray {
+                    match tray.poll_action() {
+                        Some(TrayAction::Quit) => {
+                            self.quit_requested = true;
+                            if let Some(ctx) = &self.egui_ctx {
+                                ctx.send_viewport_cmd(ViewportCommand::Close);
                             }
-                            return self.handle_window_message(Message::WindowHideToTrayReady(
-                                self.main_window,
-                            ));
                         }
-                        TrayAction::Quit => return Some(iced::exit()),
+                        Some(TrayAction::ToggleVisibility) => {
+                            if self.window_hidden {
+                                return Some(Task::done(Message::WindowShowReady));
+                            } else {
+                                return Some(Task::done(Message::WindowHideToTray));
+                            }
+                        }
+                        None => {}
                     }
                 }
-                Some(Task::none())
-            }
-            Message::WindowDragReady(None)
-            | Message::WindowResizeReady(_, None)
-            | Message::WindowMinimizeReady(None)
-            | Message::WindowMaximizeReady(None)
-            | Message::WindowIconReady(None) => Some(Task::none()),
-            Message::SelectTab(tab) => {
-                self.active_tab = tab;
-                if tab != Tab::Artworks && !self.artwork_thumbs.is_empty() {
-                    self.artwork_thumbs.clear();
-                }
-                if tab == Tab::Addons && self.addons.is_empty() {
-                    return Some(self.update(Message::LoadAddons));
-                }
-                if tab == Tab::Mods {
-                    self.refresh_mod_disk_state();
-                    return Some(self.update(Message::LoadModMetadata));
-                }
-                if tab == Tab::Artworks {
-                    self.refresh_artwork_disk_state();
-                    if self.artworks.is_empty() || self.artwork_thumbs.is_empty() {
-                        return Some(self.update(Message::LoadArtworks));
-                    }
-                }
-                Some(Task::none())
-            }
-            Message::ToggleSettings(open) => {
-                self.show_settings = open;
                 Some(Task::none())
             }
             _ => None,

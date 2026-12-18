@@ -1,5 +1,5 @@
+use crate::ui::task::{UiTask as Task, stream_channel};
 use futures::SinkExt;
-use iced::{Task, window};
 
 use crate::config::{is_valid_client_dir, log_file_path};
 use crate::core::{torrent, updater};
@@ -51,7 +51,7 @@ impl OctoApp {
         self.downloading_artwork = Some((item.id.clone(), 0, apply_background));
         self.progress = Some(0.0);
         self.status_line = format!("Downloading {} (0%)...", item.title);
-        Task::stream(iced::stream::channel(
+        stream_channel(
             16,
             move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                 let prog_id = item.id.clone();
@@ -73,7 +73,7 @@ impl OctoApp {
                 }
                 let _ = output.send(Message::ArtworkLoaded(res)).await;
             },
-        ))
+        )
     }
 
     fn sync_tray_and_window_icon(&self, update_window_icon: bool) -> Task<Message> {
@@ -86,7 +86,7 @@ impl OctoApp {
         }
         let mut tasks = Vec::new();
         if update_window_icon {
-            tasks.push(window::oldest().map(Message::WindowIconReady));
+            tasks.push(Task::done(Message::SyncWindowIcon));
         }
         Task::batch(tasks)
     }
@@ -160,7 +160,7 @@ impl OctoApp {
                     } else {
                         format!("Empty folder selected ({s}) — downloading client...")
                     };
-                    return Some(self.update(Message::StartVerify));
+                    return Some(Task::done(Message::StartVerify));
                 }
                 self.status_line = if has_existing {
                     format!("Client set: {s}")
@@ -243,7 +243,7 @@ impl OctoApp {
                 self.busy = true;
                 self.progress = Some(0.0);
                 self.status_line = "Checking for launcher updates...".to_string();
-                Some(Task::stream(iced::stream::channel(
+                Some(stream_channel(
                     16,
                     move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                         let res = crate::core::self_update::check_and_apply_update(|frac| {
@@ -253,7 +253,7 @@ impl OctoApp {
                         .map_err(|e| e.to_string());
                         let _ = output.send(Message::LauncherUpdateDone(res)).await;
                     },
-                )))
+                ))
             }
             Message::LauncherUpdateProgress(frac) => {
                 self.progress = Some(frac);
@@ -269,7 +269,7 @@ impl OctoApp {
                         Some(Task::none())
                     }
                     Ok(crate::core::self_update::UpdateOutcome::UpdatedAndRestarted) => {
-                        Some(iced::exit())
+                        Some(Task::done(Message::CloseWindow))
                     }
                     Err(err) => {
                         self.status_line = format!("Launcher update failed: {err}");
@@ -512,7 +512,7 @@ impl OctoApp {
                     None => {
                         self.downloading_artwork = None;
                         self.progress = None;
-                        self.background_handle = None;
+                        self.background_tex = None;
                         self.artwork_accent = None;
                         self.refresh_palette();
                         Some(self.sync_tray_and_window_icon(true))
@@ -522,15 +522,8 @@ impl OctoApp {
                             self.downloading_artwork = None;
                             self.progress = None;
                             self.artwork_accent =
-                                crate::core::artwork::get_or_extract_artwork_accent(&id, &path)
-                                    .map(|(r, g, b)| iced::Color::from_rgb(r, g, b));
-                            self.background_handle =
-                                Some(match crate::core::artwork::decode_background_rgba(&path) {
-                                    Some((w, h, rgba)) => {
-                                        iced::widget::image::Handle::from_rgba(w, h, rgba)
-                                    }
-                                    None => iced::widget::image::Handle::from_path(path),
-                                });
+                                crate::core::artwork::get_or_extract_artwork_accent(&id, &path);
+                            self.background_tex = self.load_background_tex(&path);
                             self.refresh_palette();
                             Some(self.sync_tray_and_window_icon(true))
                         } else if let Some(item) =
@@ -577,15 +570,8 @@ impl OctoApp {
                     && self.prefs.background_artwork.as_deref() == Some(id.as_str())
                 {
                     self.artwork_accent =
-                        crate::core::artwork::get_or_extract_artwork_accent(&id, &path)
-                            .map(|(r, g, b)| iced::Color::from_rgb(r, g, b));
-                    self.background_handle =
-                        Some(match crate::core::artwork::decode_background_rgba(&path) {
-                            Some((w, h, rgba)) => {
-                                iced::widget::image::Handle::from_rgba(w, h, rgba)
-                            }
-                            None => iced::widget::image::Handle::from_path(path),
-                        });
+                        crate::core::artwork::get_or_extract_artwork_accent(&id, &path);
+                    self.background_tex = self.load_background_tex(&path);
                     self.status_line = "Background artwork updated.".to_string();
                     self.refresh_palette();
                     let thumb_task = self.sync_artwork_page_thumbs();
@@ -631,7 +617,7 @@ impl OctoApp {
                 self.artworks = items;
                 self.refresh_artwork_disk_state();
                 let mut tasks = vec![self.sync_artwork_page_thumbs()];
-                if self.background_handle.is_none()
+                if self.background_tex.is_none()
                     && self.downloading_artwork.is_none()
                     && let Some(ref bg_id) = self.prefs.background_artwork
                     && let Some(item) = self.artworks.iter().find(|a| &a.id == bg_id).cloned()
@@ -671,9 +657,19 @@ impl OctoApp {
                     .map(|item| item.id.clone())
                     .collect();
                 for (id, w, h, rgba) in thumbs {
-                    if visible_ids.iter().any(|v| v == &id) {
-                        self.artwork_thumbs
-                            .insert(id, iced::widget::image::Handle::from_rgba(w, h, rgba));
+                    if visible_ids.iter().any(|v| v == &id)
+                        && let Some(ctx) = &self.egui_ctx
+                    {
+                        let img = egui::ColorImage::from_rgba_unmultiplied(
+                            [w as usize, h as usize],
+                            &rgba,
+                        );
+                        let tex = ctx.load_texture(
+                            format!("art_thumb_{id}"),
+                            img,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.artwork_thumbs.insert(id, tex);
                     }
                 }
                 Some(Task::none())
@@ -694,7 +690,7 @@ impl OctoApp {
                 self.downloading_all_thumbs = Some((0, missing));
                 self.progress = Some(0.0);
                 self.status_line = format!("Downloading artworks (0/{missing})...");
-                Some(Task::stream(iced::stream::channel(
+                Some(stream_channel(
                     16,
                     move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                         let res =
@@ -705,7 +701,7 @@ impl OctoApp {
                             .await;
                         let _ = output.send(Message::ArtworkAllThumbsDone(res)).await;
                     },
-                )))
+                ))
             }
             Message::ArtworkAllThumbsProgress(done, total) => {
                 self.downloading_all_thumbs = Some((done, total));

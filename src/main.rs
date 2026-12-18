@@ -8,6 +8,8 @@ mod core;
 mod platform;
 mod ui;
 
+use std::sync::Arc;
+
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -66,7 +68,7 @@ fn log_system_info(prefs: &Preferences) {
                             .lines()
                             .find_map(|l| l.strip_prefix("PCI_ID="))
                             .unwrap_or("unknown");
-                        tracing::info!("GPU ({}): driver={}, pci_id={}", name, driver, pci_id);
+                        tracing::info!("GPU ({name}): driver={driver}, pci_id={pci_id}");
                     }
                 }
             }
@@ -74,52 +76,11 @@ fn log_system_info(prefs: &Preferences) {
         let has_umu = std::env::var_os("PATH")
             .map(|p| std::env::split_paths(&p).any(|d| d.join("umu-run").is_file()))
             .unwrap_or(false);
+        let has_cachy = platform::has_wine_cachyos();
+        let proton_count = platform::list_proton_versions().len();
         tracing::info!(
-            "Runners: umu-run={}, wine-cachyOS={}, steam_protons={}",
-            has_umu,
-            platform::has_wine_cachyos(),
-            platform::list_proton_versions().len()
+            "Runners: umu-run={has_umu}, wine-cachyOS={has_cachy}, steam_protons={proton_count}"
         );
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-        let run_ps = |script: &str| -> Option<String> {
-            let out = std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", script])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .ok()?;
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            (!s.is_empty()).then_some(s)
-        };
-
-        if let Some(os) = run_ps(
-            "(Get-CimInstance Win32_OperatingSystem | ForEach-Object { \"$($_.Caption) ($($_.Version))\" })",
-        ) {
-            tracing::info!("OS: {os}");
-        }
-        let threads = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(0);
-        if let Some(cpu) = run_ps(
-            "(Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name)",
-        ) {
-            tracing::info!("CPU: {cpu} ({threads} threads)");
-        }
-        if let Some(ram_mb) = run_ps(
-            "[math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)",
-        ) {
-            tracing::info!("RAM: {ram_mb} MB");
-        }
-        if let Some(gpus) = run_ps(
-            "(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join ', '",
-        ) {
-            tracing::info!("GPU: {gpus}");
-        }
     }
 
     tracing::info!(
@@ -131,7 +92,7 @@ fn log_system_info(prefs: &Preferences) {
     );
 }
 
-fn main() -> iced::Result {
+fn main() -> eframe::Result {
     let file_layer = init_log_file_path().ok().and_then(|path| {
         let parent = path.parent()?;
         let filename = path.file_name()?.to_str()?;
@@ -148,34 +109,51 @@ fn main() -> iced::Result {
     tracing_subscriber::registry()
         .with(
             EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("warn,sctk_adwaita=error,octolauncher=debug")),
+                .unwrap_or_else(|_| EnvFilter::new("warn,octolauncher=debug")),
         )
         .with(tracing_subscriber::fmt::layer())
         .with(file_layer)
         .init();
 
-    tracing::info!("OctoLauncher (octo-rs) starting...");
+    tracing::info!("OctoLauncher (octo-rs / egui) starting...");
 
     let prefs = load_preferences();
     log_system_info(&prefs);
-    if prefs.software_rendering {
-        // SAFETY: Called once at startup before any background threads or the iced runtime exist.
-        unsafe { std::env::set_var("ICED_BACKEND", "tiny-skia") };
-    } else {
-        #[cfg(target_os = "linux")]
-        if std::env::var_os("WGPU_BACKEND").is_none() {
-            // Prefer OpenGL/EGL over Vulkan on Linux to avoid large Mesa RADV heap allocations.
-            // SAFETY: Called once at startup before any background threads or the iced runtime exist.
-            unsafe { std::env::set_var("WGPU_BACKEND", "gl") };
+
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => Arc::new(rt),
+        Err(e) => {
+            tracing::error!("Failed to start tokio runtime: {e}");
+            return Ok(());
         }
-    }
-    iced::daemon(OctoApp::new, OctoApp::update, OctoApp::view)
-        .title(OctoApp::title)
-        .theme(OctoApp::theme)
-        .subscription(OctoApp::subscription)
-        .antialiasing(true)
-        .font(include_bytes!("../assets/fonts/tabler-icons.ttf"))
-        .font(include_bytes!("../assets/fonts/Goodmountain-Regular.otf"))
-        .font(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"))
-        .run()
+    };
+
+    let init_palette = ui::theme::Palette::resolve(
+        prefs.launcher_theme,
+        prefs.modern_theme_mode,
+        prefs.corner_roundness,
+        None,
+    );
+    let icon = ui::logo::crest_window_icon(init_palette, prefs.logo_style, 64);
+
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(format!("OctoWoW Launcher — {}", prefs.server.realm_name()))
+            .with_inner_size([1000.0, 700.0])
+            .with_min_inner_size([900.0, 620.0])
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_icon(Arc::new(icon)),
+        renderer: eframe::Renderer::Glow,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "OctoWoW Launcher",
+        native_options,
+        Box::new(move |cc| Ok(Box::new(OctoApp::new(cc, rt, prefs)))),
+    )
 }

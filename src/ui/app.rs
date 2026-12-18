@@ -1,19 +1,18 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
-use iced::widget::{
-    button, column, container, image, mouse_area, pick_list, progress_bar, row, space, stack, text,
-};
-use iced::{
-    Alignment, Color, ContentFit, Element, Length, Size, Subscription, Task, Theme, window,
+use egui::{
+    Align, Color32, ColorImage, CornerRadius, Layout, Rect, ResizeDirection, RichText, Sense,
+    Stroke, TextureHandle, TextureOptions, Vec2, pos2,
 };
 
 use crate::config::{
     ClientBranch, ClientLocale, CornerRoundness, LauncherTheme, LogoStyle, Preferences, SERVER,
-    ServerKind, ThemeMode, TrayIconStyle, is_valid_client_dir, load_preferences, save_preferences,
+    ServerKind, ThemeMode, TrayIconStyle, is_valid_client_dir, save_preferences,
 };
 use crate::core::addons::AddonInfo;
 use crate::core::artwork::{self, ArtworkItem};
@@ -22,30 +21,16 @@ use crate::core::news::NewsItem;
 use crate::core::torrent;
 use crate::core::updater::UpdateProgress;
 use crate::platform::{self, ProtonInstall};
-use crate::ui::logo::crest_window_icon;
 use crate::ui::modals;
-use crate::ui::theme::{self, Palette, icons, tabler_icon};
+use crate::ui::tabs;
+use crate::ui::task::UiTask as Task;
+use crate::ui::theme::{self, Palette, icons};
 use crate::ui::tokens;
 use crate::ui::tray::AppTray;
-use crate::ui::widgets::{accent_text, circle_btn, render_tab_content, resize_handles, seg_tab};
-
-pub(in crate::ui) fn main_window_settings(
-    palette: Palette,
-    logo_style: LogoStyle,
-) -> window::Settings {
-    window::Settings {
-        size: Size::new(1000.0, 700.0),
-        min_size: Some(Size::new(900.0, 620.0)),
-        decorations: false,
-        icon: crest_window_icon(palette, logo_style, 64),
-        #[cfg(target_os = "linux")]
-        platform_specific: window::settings::PlatformSpecific {
-            application_id: "octolauncher".to_string(),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
-}
+use crate::ui::widgets::{
+    accent_label, branch_tab_button, draw_cover_image, ghost_button, icon_button, icon_text,
+    nav_tab_button, outlined_button, primary_cta_button,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -80,18 +65,12 @@ pub enum ModQueueItem {
 #[derive(Debug, Clone)]
 pub enum Message {
     DragWindow,
-    ResizeWindow(window::Direction),
     MinimizeWindow,
     ToggleMaximizeWindow,
     CloseWindow,
-    WindowDragReady(Option<window::Id>),
-    WindowResizeReady(window::Direction, Option<window::Id>),
-    WindowMinimizeReady(Option<window::Id>),
-    WindowMaximizeReady(Option<window::Id>),
-    WindowIconReady(Option<window::Id>),
+    SyncWindowIcon,
     WindowShowReady,
-    WindowHideToTrayReady(Option<window::Id>),
-    WindowOpened(window::Id),
+    WindowHideToTray,
     PollTray,
     SelectTab(Tab),
     ToggleSettings(bool),
@@ -203,20 +182,28 @@ pub enum Message {
 }
 
 pub struct OctoApp {
+    pub(super) rt: Arc<tokio::runtime::Runtime>,
+    pub(super) msg_tx: Sender<Message>,
+    pub(super) msg_rx: Receiver<Message>,
+    pub(super) egui_ctx: Option<egui::Context>,
+    pub(super) quit_requested: bool,
+    last_tray_poll: Instant,
+    last_game_poll: Instant,
+    last_theme_poll: Instant,
+
     pub(super) prefs: Preferences,
     pub(super) auth_state: AuthState,
     pub(super) palette: Palette,
-    pub(super) artwork_accent: Option<Color>,
-    pub(super) default_bg_accent: Option<Color>,
-    pub(super) background_handle: Option<image::Handle>,
-    pub(super) default_background_handle: image::Handle,
-    pub(super) header_logo_handle: image::Handle,
-    pub(super) header_logo_forever_handle: image::Handle,
+    pub(super) artwork_accent: Option<(f32, f32, f32)>,
+    pub(super) default_bg_accent: Option<(f32, f32, f32)>,
+    pub(super) background_tex: Option<TextureHandle>,
+    pub(super) default_background_tex: TextureHandle,
+    pub(super) header_logo_tex: TextureHandle,
+    pub(super) header_logo_forever_tex: TextureHandle,
     pub(super) active_tab: Tab,
     pub(super) show_settings: bool,
     pub(super) pending_install_after_pick: bool,
     pub(super) is_maximized: bool,
-    pub(super) main_window: Option<window::Id>,
     pub(super) window_hidden: bool,
     pub(super) tray: Option<AppTray>,
     pub(super) proton_versions: Vec<ProtonInstall>,
@@ -225,7 +212,7 @@ pub struct OctoApp {
     pub(super) news_loading: bool,
     pub(super) artworks: Vec<ArtworkItem>,
     pub(super) artworks_loading: bool,
-    pub(super) artwork_thumbs: HashMap<String, image::Handle>,
+    pub(super) artwork_thumbs: HashMap<String, TextureHandle>,
     pub(super) cached_artwork_ids: HashSet<String>,
     pub(super) missing_artworks_count: usize,
     pub(super) artwork_search: String,
@@ -266,38 +253,85 @@ pub struct OctoApp {
     pub(super) progress: Option<f32>,
     pub(super) busy: bool,
     pub(super) game_running: bool,
-    pub(super) last_game_launch: Option<std::time::Instant>,
+    pub(super) last_game_launch: Option<Instant>,
     pub(super) cancel_flag: Arc<AtomicBool>,
 }
 
+fn decode_to_color_image(bytes: &[u8]) -> ColorImage {
+    match image::load_from_memory(bytes) {
+        Ok(img) => {
+            let rgba = img.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            ColorImage::from_rgba_unmultiplied(size, rgba.as_raw())
+        }
+        Err(_) => ColorImage::filled([1, 1], Color32::TRANSPARENT),
+    }
+}
+
 impl OctoApp {
-    pub fn new() -> (Self, Task<Message>) {
-        let prefs = load_preferences();
-        let (background_handle, artwork_accent, pending_artwork) =
-            match prefs.background_artwork.as_deref() {
-                Some(id) => match artwork::cached_artwork_path(id) {
-                    Some(path) => {
-                        let accent = artwork::get_or_extract_artwork_accent(id, &path)
-                            .map(|(r, g, b)| Color::from_rgb(r, g, b));
-                        let handle = match artwork::decode_background_rgba(&path) {
-                            Some((w, h, rgba)) => image::Handle::from_rgba(w, h, rgba),
-                            None => image::Handle::from_path(path),
-                        };
-                        (Some(handle), accent, None)
-                    }
-                    None => (None, None, Some(id.to_string())),
-                },
-                None => (None, None, None),
-            };
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        rt: Arc<tokio::runtime::Runtime>,
+        prefs: Preferences,
+    ) -> Self {
+        let ctx = &cc.egui_ctx;
+        theme::install_fonts(ctx);
+
         let default_bg_bytes = include_bytes!("../../assets/backgrounds/default_bg.jpg");
-        let default_bg_accent = artwork::extract_dominant_accent_from_bytes(default_bg_bytes)
-            .map(|(r, g, b)| Color::from_rgb(r, g, b));
+        let default_bg_accent = artwork::extract_dominant_accent_from_bytes(default_bg_bytes);
+
+        let (background_tex, artwork_accent, pending_artwork) = match prefs
+            .background_artwork
+            .as_deref()
+        {
+            Some(id) => match artwork::cached_artwork_path(id) {
+                Some(path) => {
+                    let accent = artwork::get_or_extract_artwork_accent(id, &path);
+                    let tex = match artwork::decode_background_rgba(&path) {
+                        Some((w, h, rgba)) => {
+                            let img =
+                                ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                            Some(ctx.load_texture("custom_bg", img, TextureOptions::LINEAR))
+                        }
+                        None => std::fs::read(&path).ok().map(|b| {
+                            ctx.load_texture(
+                                "custom_bg",
+                                decode_to_color_image(&b),
+                                TextureOptions::LINEAR,
+                            )
+                        }),
+                    };
+                    (tex, accent, None)
+                }
+                None => (None, None, Some(id.to_string())),
+            },
+            None => (None, None, None),
+        };
+
+        let default_background_tex = ctx.load_texture(
+            "default_bg",
+            decode_to_color_image(default_bg_bytes),
+            TextureOptions::LINEAR,
+        );
+        let header_logo_tex = ctx.load_texture(
+            "header_logo",
+            decode_to_color_image(include_bytes!("../../assets/icons/header_logo.png")),
+            TextureOptions::LINEAR,
+        );
+        let header_logo_forever_tex = ctx.load_texture(
+            "header_logo_forever",
+            decode_to_color_image(include_bytes!("../../assets/icons/header_logo_forever.png")),
+            TextureOptions::LINEAR,
+        );
+
         let palette = Palette::resolve(
             prefs.launcher_theme,
             prefs.modern_theme_mode,
             prefs.corner_roundness,
             artwork_accent.or(default_bg_accent),
         );
+        palette.apply_visuals(ctx);
+
         let tray = AppTray::new(palette, prefs.tray_icon_style, prefs.logo_style);
         let proton_versions = platform::list_proton_versions();
         let status_line = match prefs.client_dir.as_deref() {
@@ -307,13 +341,23 @@ impl OctoApp {
         let (announcements, patch_notes) =
             crate::core::news::load_cached_news().unwrap_or_default();
         let news_loading = announcements.is_empty() && patch_notes.is_empty();
-        let (main_id, open_task) = window::open(main_window_settings(palette, prefs.logo_style));
         let addons_catalog = crate::core::catalogs::load_addons_catalog();
         let mods_catalog = crate::core::catalogs::load_mods_catalog();
         let hd_packs_catalog = crate::core::catalogs::load_hd_packs_catalog();
         let hd_files_catalog = crate::core::hd_packs::derive_individual_files(&hd_packs_catalog);
 
+        let (msg_tx, msg_rx) = channel();
+        let now = Instant::now();
+
         let mut app = Self {
+            rt,
+            msg_tx,
+            msg_rx,
+            egui_ctx: Some(ctx.clone()),
+            quit_requested: false,
+            last_tray_poll: now,
+            last_game_poll: now,
+            last_theme_poll: now,
             fov_input: prefs.config.field_of_view.to_string(),
             far_clip_input: prefs.config.far_clip.to_string(),
             frill_input: prefs.config.frill_distance.to_string(),
@@ -324,19 +368,14 @@ impl OctoApp {
             palette,
             artwork_accent,
             default_bg_accent,
-            background_handle,
-            default_background_handle: image::Handle::from_bytes(default_bg_bytes.as_slice()),
-            header_logo_handle: image::Handle::from_bytes(
-                include_bytes!("../../assets/icons/header_logo.png").as_slice(),
-            ),
-            header_logo_forever_handle: image::Handle::from_bytes(
-                include_bytes!("../../assets/icons/header_logo_forever.png").as_slice(),
-            ),
+            background_tex,
+            default_background_tex,
+            header_logo_tex,
+            header_logo_forever_tex,
             active_tab: Tab::News,
             show_settings: false,
             pending_install_after_pick: false,
             is_maximized: false,
-            main_window: Some(main_id),
             window_hidden: false,
             tray,
             proton_versions,
@@ -386,8 +425,8 @@ impl OctoApp {
         };
 
         app.refresh_mod_disk_state();
+
         let mut tasks = vec![
-            open_task.map(Message::WindowOpened),
             Task::done(Message::LoadNews),
             Task::perform(
                 crate::core::catalogs::sync_remote_catalogs(false),
@@ -432,44 +471,43 @@ impl OctoApp {
         if app.prefs.use_torrent_download
             && app.prefs.share_downloads
             && let Some(dir) = app.prefs.client_dir.clone()
-            && is_valid_client_dir(std::path::Path::new(&dir))
+            && is_valid_client_dir(Path::new(&dir))
         {
             tasks.push(Task::perform(
                 async move {
-                    torrent::start_seeding(std::path::Path::new(&dir))
+                    torrent::start_seeding(Path::new(&dir))
                         .await
                         .map_err(|e| e.to_string())
                 },
                 Message::SeedingStarted,
             ));
         }
-        (app, Task::batch(tasks))
+        Task::batch(tasks).execute(&app.rt, &app.msg_tx, Some(ctx));
+        app
     }
 
-    pub fn title(&self, _id: window::Id) -> String {
-        format!("OctoWoW Launcher — {}", self.prefs.server.realm_name())
-    }
-
-    pub fn theme(&self, _id: window::Id) -> Theme {
-        if self.palette.is_dark {
-            Theme::Dark
-        } else {
-            Theme::Light
+    pub(in crate::ui) fn emit(&self, msg: Message) {
+        let _ = self.msg_tx.send(msg);
+        if let Some(ctx) = &self.egui_ctx {
+            ctx.request_repaint();
         }
     }
 
-    pub fn subscription(&self) -> Subscription<Message> {
-        let mut subs = Vec::new();
-        if self.tray.is_some() {
-            subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Message::PollTray));
+    pub(in crate::ui) fn load_background_tex(&self, path: &Path) -> Option<TextureHandle> {
+        let ctx = self.egui_ctx.as_ref()?;
+        match artwork::decode_background_rgba(path) {
+            Some((w, h, rgba)) => {
+                let img = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                Some(ctx.load_texture("custom_bg", img, TextureOptions::LINEAR))
+            }
+            None => std::fs::read(path).ok().map(|b| {
+                ctx.load_texture(
+                    "custom_bg",
+                    decode_to_color_image(&b),
+                    TextureOptions::LINEAR,
+                )
+            }),
         }
-        subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::PollGameStatus));
-        if self.prefs.launcher_theme == LauncherTheme::ModernSolid
-            || self.prefs.tray_icon_style == TrayIconStyle::Monochrome
-        {
-            subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::PollSystemTheme));
-        }
-        Subscription::batch(subs)
     }
 
     pub(in crate::ui) fn refresh_artwork_disk_state(&mut self) {
@@ -482,24 +520,24 @@ impl OctoApp {
         self.missing_artworks_count = artwork::missing_thumb_count(&self.artworks);
     }
 
-    pub(in crate::ui) fn refresh_mod_disk_state(&mut self) {
-        if let Some(dir) = self.prefs.client_dir.as_deref() {
-            let path = std::path::Path::new(dir);
-            self.custom_dlls = crate::core::mods::list_dlls_txt(path);
-            self.has_vanilla_fixes =
-                crate::config::resolve_path_ci(path, &["VanillaFixes.exe"]).is_file();
-            self.hd_disk_state = crate::core::hd_packs::HdDiskState::scan(path);
-        } else {
-            self.custom_dlls.clear();
-            self.has_vanilla_fixes = false;
-            self.hd_disk_state = crate::core::hd_packs::HdDiskState::default();
-        }
-    }
-
     pub(in crate::ui) fn persist(&self) {
         if let Err(err) = save_preferences(&self.prefs) {
             tracing::error!("Failed to save preferences: {err}");
         }
+    }
+
+    pub(in crate::ui) fn refresh_mod_disk_state(&mut self) {
+        let Some(ref dir) = self.prefs.client_dir else {
+            self.custom_dlls.clear();
+            self.has_vanilla_fixes = false;
+            self.hd_disk_state = crate::core::hd_packs::HdDiskState::default();
+            return;
+        };
+        let path = Path::new(dir);
+        self.custom_dlls = crate::core::mods::list_dlls_txt(path);
+        self.has_vanilla_fixes =
+            crate::config::resolve_path_ci(path, &["VanillaFixes.exe"]).is_file();
+        self.hd_disk_state = crate::core::hd_packs::HdDiskState::scan(path);
     }
 
     pub(in crate::ui) fn refresh_palette(&mut self) {
@@ -509,138 +547,453 @@ impl OctoApp {
             self.prefs.corner_roundness,
             self.artwork_accent.or(self.default_bg_accent),
         );
+        if let Some(ctx) = &self.egui_ctx {
+            self.palette.apply_visuals(ctx);
+        }
     }
 
-    pub fn update(&mut self, message: Message) -> Task<Message> {
-        if matches!(message, Message::Noop) {
-            return Task::none();
+    pub(in crate::ui) fn dispatch(&mut self, msg: Message) {
+        if matches!(msg, Message::Noop) {
+            return;
         }
-        if let Some(task) = self.handle_window_message(message.clone()) {
-            return task;
-        }
-        if let Some(task) = self.handle_settings_message(message.clone()) {
-            return task;
-        }
-        if let Some(task) = self.handle_launcher_message(message.clone()) {
-            return task;
-        }
-        if let Some(task) = self.handle_addons_mods_message(message) {
-            return task;
-        }
-        Task::none()
-    }
-
-    pub fn view(&self, _id: window::Id) -> Element<'_, Message> {
-        let p = self.palette;
-
-        let is_forever = self.prefs.client_branch == ClientBranch::Forever116;
-        let tab_spacing = if p.is_warcraft() {
-            tokens::SPACE_MD
-        } else {
-            4.0
-        };
-        let mut tabs_row = row![seg_tab("News", self.active_tab == Tab::News, Tab::News, p)]
-            .spacing(tab_spacing)
-            .align_y(Alignment::Center);
-        tabs_row = tabs_row.push(seg_tab(
-            "Addons",
-            self.active_tab == Tab::Addons,
-            Tab::Addons,
-            p,
-        ));
-        if !is_forever {
-            tabs_row = tabs_row.push(seg_tab("Mods", self.active_tab == Tab::Mods, Tab::Mods, p));
-        }
-        let tabs_row = tabs_row
-            .push(seg_tab(
-                "Artworks",
-                self.active_tab == Tab::Artworks,
-                Tab::Artworks,
-                p,
-            ))
-            .push(seg_tab(
-                "Theme",
-                self.active_tab == Tab::Theme,
-                Tab::Theme,
-                p,
-            ));
-        let segmented_tabs: Element<'_, Message> = if p.is_warcraft() {
-            tabs_row.into()
-        } else {
-            container(tabs_row.padding(4))
-                .style(theme::segmented_bar_style(p))
-                .into()
-        };
-
-        let locale_picker = pick_list(
-            ClientLocale::ALL
-                .iter()
-                .map(|l| l.tag().to_string())
-                .collect::<Vec<_>>(),
-            Some(self.prefs.locale.tag().to_string()),
-            |tag| {
-                let loc = ClientLocale::ALL
-                    .iter()
-                    .copied()
-                    .find(|l| l.tag() == tag)
-                    .unwrap_or_default();
-                Message::SelectLocale(loc)
-            },
-        )
-        .style(theme::cosmic_pick_list_style(p))
-        .menu_style(theme::cosmic_menu_style(p))
-        .text_size(tokens::FONT_CAPTION);
-
-        let window_controls = row![
-            locale_picker,
-            circle_btn(icons::GEAR, p, Message::ToggleSettings(true)),
-            circle_btn(icons::MINIMIZE, p, Message::MinimizeWindow),
-            circle_btn(
-                if self.is_maximized {
-                    icons::RESTORE
+        let task = match msg {
+            Message::SelectTab(tab) => {
+                self.active_tab = tab;
+                match tab {
+                    Tab::Addons if self.addons.is_empty() => Task::done(Message::LoadAddons),
+                    Tab::Artworks if self.artworks.is_empty() => Task::done(Message::LoadArtworks),
+                    Tab::Mods if self.mod_releases.is_empty() || self.hd_release.is_none() => {
+                        Task::done(Message::LoadModMetadata)
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Message::ToggleSettings(open) => {
+                self.show_settings = open;
+                Task::none()
+            }
+            other => {
+                if let Some(t) = self.handle_window_message(other.clone()) {
+                    t
+                } else if let Some(t) = self.handle_launcher_message(other.clone()) {
+                    t
+                } else if let Some(t) = self.handle_settings_message(other.clone()) {
+                    t
+                } else if let Some(t) = self.handle_addons_mods_message(other) {
+                    t
                 } else {
-                    icons::MAXIMIZE
-                },
-                p,
-                Message::ToggleMaximizeWindow,
-            ),
-            circle_btn(icons::CLOSE, p, Message::CloseWindow),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-
-        let (logo_handle, logo_height) = if is_forever {
-            (
-                &self.header_logo_forever_handle,
-                tokens::HEADER_FOREVER_LOGO_HEIGHT,
-            )
-        } else {
-            (&self.header_logo_handle, tokens::HEADER_LOGO_HEIGHT)
+                    Task::none()
+                }
+            }
         };
-        let header_bar = mouse_area(
-            row![
-                container(
-                    image(logo_handle.clone())
-                        .height(logo_height)
-                        .content_fit(ContentFit::Contain),
-                )
-                .width(tokens::HEADER_LOGO_SLOT_WIDTH)
-                .align_x(Alignment::Center),
-                space::horizontal(),
-                segmented_tabs,
-                space::horizontal(),
-                container(window_controls)
-                    .height(logo_height)
-                    .align_y(Alignment::Start),
-            ]
-            .align_y(Alignment::Center)
-            .padding([2, 0]),
-        )
-        .on_press(Message::DragWindow);
+        task.execute(&self.rt, &self.msg_tx, self.egui_ctx.as_ref());
+    }
 
-        let center_content = render_tab_content(self, self.active_tab, p);
+    fn draw_resize_handles(&self, ctx: &egui::Context) {
+        let rect = ctx.content_rect();
+        let e = tokens::RESIZE_EDGE;
+        let zones = [
+            (
+                Rect::from_min_max(rect.min, pos2(rect.left() + e, rect.top() + e)),
+                ResizeDirection::NorthWest,
+                egui::CursorIcon::ResizeNwSe,
+            ),
+            (
+                Rect::from_min_max(
+                    pos2(rect.right() - e, rect.top()),
+                    pos2(rect.right(), rect.top() + e),
+                ),
+                ResizeDirection::NorthEast,
+                egui::CursorIcon::ResizeNeSw,
+            ),
+            (
+                Rect::from_min_max(
+                    pos2(rect.left(), rect.bottom() - e),
+                    pos2(rect.left() + e, rect.bottom()),
+                ),
+                ResizeDirection::SouthWest,
+                egui::CursorIcon::ResizeNeSw,
+            ),
+            (
+                Rect::from_min_max(pos2(rect.right() - e, rect.bottom() - e), rect.max),
+                ResizeDirection::SouthEast,
+                egui::CursorIcon::ResizeNwSe,
+            ),
+            (
+                Rect::from_min_max(
+                    pos2(rect.left() + e, rect.top()),
+                    pos2(rect.right() - e, rect.top() + e),
+                ),
+                ResizeDirection::North,
+                egui::CursorIcon::ResizeNorth,
+            ),
+            (
+                Rect::from_min_max(
+                    pos2(rect.left() + e, rect.bottom() - e),
+                    pos2(rect.right() - e, rect.bottom()),
+                ),
+                ResizeDirection::South,
+                egui::CursorIcon::ResizeSouth,
+            ),
+            (
+                Rect::from_min_max(
+                    pos2(rect.left(), rect.top() + e),
+                    pos2(rect.left() + e, rect.bottom() - e),
+                ),
+                ResizeDirection::West,
+                egui::CursorIcon::ResizeWest,
+            ),
+            (
+                Rect::from_min_max(
+                    pos2(rect.right() - e, rect.top() + e),
+                    pos2(rect.right(), rect.bottom() - e),
+                ),
+                ResizeDirection::East,
+                egui::CursorIcon::ResizeEast,
+            ),
+        ];
+        egui::Area::new(egui::Id::unique("resize_handles"))
+            .fixed_pos(rect.min)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                for (i, (r, dir, cursor)) in zones.into_iter().enumerate() {
+                    let resp = ui.interact(r, egui::Id::unique(("resize_edge", i)), Sense::drag());
+                    if resp.hovered() || resp.dragged() {
+                        ctx.set_cursor_icon(cursor);
+                    }
+                    if resp.drag_started() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(dir));
+                    }
+                }
+            });
+    }
+}
+
+impl eframe::App for OctoApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.egui_ctx = Some(ctx.clone());
+        let pending: Vec<Message> = self.msg_rx.try_iter().collect();
+        for msg in pending {
+            self.dispatch(msg);
+        }
+
+        let now = Instant::now();
+        let mut next_wake = Duration::from_secs(2);
+        if self.tray.is_some() {
+            if now.duration_since(self.last_tray_poll) >= Duration::from_millis(250) {
+                self.last_tray_poll = now;
+                self.dispatch(Message::PollTray);
+            }
+            next_wake = next_wake.min(Duration::from_millis(250));
+        }
+        if now.duration_since(self.last_game_poll) >= Duration::from_secs(2) {
+            self.last_game_poll = now;
+            self.dispatch(Message::PollGameStatus);
+        }
+        if (self.prefs.launcher_theme == LauncherTheme::ModernSolid
+            || self.prefs.tray_icon_style == TrayIconStyle::Monochrome)
+            && now.duration_since(self.last_theme_poll) >= Duration::from_secs(2)
+        {
+            self.last_theme_poll = now;
+            self.dispatch(Message::PollSystemTheme);
+        }
+        ctx.request_repaint_after(next_wake);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let p = self.palette;
+        let ctx = ui.ctx().clone();
+        let full_rect = ui.max_rect();
+
+        // Background (image cover-fit when theme has background, solid canvas otherwise)
+        if p.has_background {
+            let bg = self
+                .background_tex
+                .as_ref()
+                .unwrap_or(&self.default_background_tex);
+            draw_cover_image(ui.painter(), full_rect, bg.id(), bg.resolution_vec2());
+        } else {
+            ui.painter()
+                .rect_filled(full_rect, CornerRadius::ZERO, p.canvas);
+        }
+        ui.painter().rect_stroke(
+            full_rect,
+            CornerRadius::ZERO,
+            Stroke::new(1.0, p.window_border),
+            egui::StrokeKind::Inside,
+        );
 
         let is_forever = self.prefs.client_branch == ClientBranch::Forever116;
+        let logo_height = if is_forever {
+            tokens::HEADER_FOREVER_LOGO_HEIGHT
+        } else {
+            tokens::HEADER_LOGO_HEIGHT
+        };
+
+        // Main padded shell
+        let inner = full_rect.shrink2(Vec2::new(22.0, 10.0));
+        let mut shell_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(Layout::top_down(Align::LEFT)),
+        );
+
+        // --- Header ---
+        let (header_rect, header_resp) = shell_ui.allocate_exact_size(
+            Vec2::new(shell_ui.available_width(), logo_height + 4.0),
+            Sense::click_and_drag(),
+        );
+        if header_resp.drag_started() {
+            self.emit(Message::DragWindow);
+        }
+        let header_ui = shell_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(header_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+
+        // Logo slot (centered in fixed width so 1.12 and Forever share center)
+        let logo_tex = if is_forever {
+            &self.header_logo_forever_tex
+        } else {
+            &self.header_logo_tex
+        };
+        let slot_rect = Rect::from_min_size(
+            pos2(header_rect.left(), header_rect.top()),
+            Vec2::new(tokens::HEADER_LOGO_SLOT_WIDTH, logo_height),
+        );
+        let tex_size = logo_tex.resolution_vec2();
+        let aspect = (tex_size.x / tex_size.y.max(1.0)).max(0.1);
+        let draw_h = logo_height;
+        let draw_w = (draw_h * aspect).min(tokens::HEADER_LOGO_SLOT_WIDTH);
+        let final_h = draw_w / aspect;
+        let logo_rect = Rect::from_center_size(slot_rect.center(), Vec2::new(draw_w, final_h));
+        header_ui.painter().image(
+            logo_tex.id(),
+            logo_rect,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+
+        // Nav tabs centered across header
+        let mut tabs_list = vec![("News", Tab::News), ("Addons", Tab::Addons)];
+        if !is_forever {
+            tabs_list.push(("Mods", Tab::Mods));
+        }
+        tabs_list.push(("Artworks", Tab::Artworks));
+        tabs_list.push(("Theme", Tab::Theme));
+
+        let nav_area = Rect::from_min_max(
+            pos2(slot_rect.right() + 12.0, header_rect.top()),
+            pos2(header_rect.right() - 210.0, header_rect.bottom()),
+        );
+        let mut nav_ui = shell_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(nav_area)
+                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+        );
+        let mut clicked_tab = None;
+        nav_ui.horizontal(|ui| {
+            let draw_tabs = |ui: &mut egui::Ui, clicked_tab: &mut Option<Tab>| {
+                ui.spacing_mut().item_spacing.x = if p.has_background {
+                    tokens::SPACE_MD
+                } else {
+                    4.0
+                };
+                for (label, tab) in &tabs_list {
+                    if nav_tab_button(ui, label, self.active_tab == *tab, p) {
+                        *clicked_tab = Some(*tab);
+                    }
+                }
+            };
+            if p.nav_style == crate::config::theme::NavStyle::PillBar {
+                p.segmented_bar_frame()
+                    .show(ui, |ui| draw_tabs(ui, &mut clicked_tab));
+            } else {
+                draw_tabs(ui, &mut clicked_tab);
+            }
+        });
+        if let Some(tab) = clicked_tab {
+            self.emit(Message::SelectTab(tab));
+        }
+
+        // Top-right window controls
+        let ctrl_rect = Rect::from_min_max(
+            pos2(header_rect.right() - 220.0, header_rect.top() + 2.0),
+            pos2(header_rect.right(), header_rect.top() + 38.0),
+        );
+        let mut ctrl_ui = shell_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(ctrl_rect)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        ctrl_ui.spacing_mut().item_spacing.x = 6.0;
+        if icon_button(
+            &mut ctrl_ui,
+            icons::CLOSE,
+            tokens::ICON_SM,
+            p.text_secondary,
+            p,
+        )
+        .clicked()
+        {
+            self.emit(Message::CloseWindow);
+        }
+        let max_glyph = if self.is_maximized {
+            icons::RESTORE
+        } else {
+            icons::MAXIMIZE
+        };
+        if icon_button(
+            &mut ctrl_ui,
+            max_glyph,
+            tokens::ICON_SM,
+            p.text_secondary,
+            p,
+        )
+        .clicked()
+        {
+            self.emit(Message::ToggleMaximizeWindow);
+        }
+        if icon_button(
+            &mut ctrl_ui,
+            icons::MINIMIZE,
+            tokens::ICON_SM,
+            p.text_secondary,
+            p,
+        )
+        .clicked()
+        {
+            self.emit(Message::MinimizeWindow);
+        }
+        if icon_button(
+            &mut ctrl_ui,
+            icons::GEAR,
+            tokens::ICON_SM,
+            p.text_secondary,
+            p,
+        )
+        .clicked()
+        {
+            self.emit(Message::ToggleSettings(true));
+        }
+        egui::ComboBox::from_id_salt("locale_picker")
+            .width(64.0)
+            .selected_text(
+                RichText::new(self.prefs.locale.tag())
+                    .size(tokens::FONT_CAPTION)
+                    .color(p.text_primary),
+            )
+            .show_ui(&mut ctrl_ui, |ui| {
+                for loc in ClientLocale::ALL {
+                    if ui
+                        .selectable_label(self.prefs.locale == *loc, loc.tag())
+                        .clicked()
+                    {
+                        self.emit(Message::SelectLocale(*loc));
+                    }
+                }
+            });
+
+        shell_ui.add_space(tokens::SPACE_SM);
+
+        // --- Footer height reserved ---
+        let footer_h = 54.0;
+        let center_h = (shell_ui.available_height() - footer_h - tokens::SPACE_MD).max(200.0);
+        let (center_rect, _) = shell_ui.allocate_exact_size(
+            Vec2::new(shell_ui.available_width(), center_h),
+            Sense::hover(),
+        );
+        let mut center_ui = shell_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(center_rect)
+                .layout(Layout::top_down(Align::LEFT)),
+        );
+        match self.active_tab {
+            Tab::News => tabs::news::ui(self, &mut center_ui, p),
+            Tab::Addons => tabs::addons::ui(self, &mut center_ui, p),
+            Tab::Mods => tabs::mods::ui(self, &mut center_ui, p),
+            Tab::Artworks => tabs::artworks::ui(self, &mut center_ui, p),
+            Tab::Theme => tabs::theme::ui(self, &mut center_ui, p),
+        }
+
+        shell_ui.add_space(tokens::SPACE_MD);
+
+        // --- Footer ---
+        let (footer_rect, _) = shell_ui.allocate_exact_size(
+            Vec2::new(shell_ui.available_width(), footer_h),
+            Sense::hover(),
+        );
+        let mut footer_ui = shell_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(footer_rect)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+
+        // Left: auth + status / progress bar
+        footer_ui.vertical(|ui| {
+            ui.set_max_width((footer_rect.width() - 380.0).max(200.0));
+            ui.spacing_mut().item_spacing.y = 3.0;
+            if let Some(frac) = self.progress {
+                ui.add(
+                    egui::ProgressBar::new(frac.clamp(0.0, 1.0))
+                        .fill(p.accent)
+                        .desired_height(6.0),
+                );
+                ui.label(
+                    RichText::new(&self.status_line)
+                        .size(tokens::FONT_MICRO)
+                        .color(p.text_secondary),
+                );
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if self.auth_state.is_signed_in() {
+                        let label = if self.auth_state.eligible {
+                            "Signed in (Priority login)"
+                        } else {
+                            "Signed in (Standard login)"
+                        };
+                        accent_label(ui, label, tokens::FONT_BODY, p);
+                        if ghost_button(ui, "Sign out", p.text_muted, p).clicked() {
+                            self.emit(Message::SignOutPriority);
+                        }
+                    } else {
+                        let resp = ui.horizontal(|ui| {
+                            ui.label(icon_text(
+                                icons::LINK_EXTERNAL,
+                                tokens::ICON_SM,
+                                p.accent_fg,
+                            ));
+                            accent_label(ui, "Sign in for priority login", tokens::FONT_BODY, p)
+                        });
+                        if resp.response.interact(Sense::click()).clicked()
+                            || resp.inner.interact(Sense::click()).clicked()
+                        {
+                            self.emit(Message::SignInPriority);
+                        }
+                    }
+                });
+                ui.label(
+                    RichText::new(&self.status_line)
+                        .size(tokens::FONT_MICRO)
+                        .color(p.text_secondary),
+                );
+            }
+        });
+
+        // Right: branch switcher + Verify/Cancel + Play/Install
+        let right_rect = Rect::from_min_max(
+            pos2(footer_rect.right() - 370.0, footer_rect.top()),
+            footer_rect.max,
+        );
+        let mut right_ui = shell_ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(right_rect)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        right_ui.spacing_mut().item_spacing.x = tokens::SPACE_MD;
+
         let active_dir = if is_forever {
             &self.prefs.forever_dir
         } else {
@@ -651,196 +1004,71 @@ impl OctoApp {
         } else {
             "Play"
         };
-
-        let status_block: Element<'_, Message> = if let Some(val) = self.progress {
-            column![
-                progress_bar(0.0..=1.0, val)
-                    .style(theme::cosmic_progress_bar_style(p))
-                    .length(280)
-                    .girth(6),
-                text(&self.status_line)
-                    .size(tokens::FONT_MICRO)
-                    .color(p.text_muted),
-            ]
-            .spacing(tokens::SPACE_XS)
-            .into()
-        } else {
-            let auth_row: Element<'_, Message> = if self.auth_state.is_signed_in() {
-                let label = if self.auth_state.eligible {
-                    "Signed in (Priority login)"
-                } else {
-                    "Signed in (Standard login)"
-                };
-                row![
-                    accent_text(label, tokens::FONT_BODY, p),
-                    button(
-                        text("Sign out")
-                            .size(tokens::FONT_CAPTION)
-                            .color(p.text_muted),
-                    )
-                    .style(theme::ghost_button_style(p))
-                    .padding([2, 6])
-                    .on_press(Message::SignOutPriority),
-                ]
-                .spacing(tokens::SPACE_SM)
-                .align_y(Alignment::Center)
-                .into()
-            } else {
-                button(
-                    row![
-                        tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_SM).color(p.accent_fg),
-                        accent_text("Sign in for priority login", tokens::FONT_BODY, p),
-                    ]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
-                )
-                .style(theme::ghost_button_style(p))
-                .padding([2, 4])
-                .on_press(Message::SignInPriority)
-                .into()
-            };
-            column![
-                auth_row,
-                text(&self.status_line)
-                    .size(tokens::FONT_MICRO)
-                    .color(p.text_secondary)
-                    .wrapping(text::Wrapping::WordOrGlyph),
-            ]
-            .spacing(2)
-            .into()
-        };
-
-        let branch_btn = |label: &'static str, branch: ClientBranch| {
-            let active = self.prefs.client_branch == branch;
-            if !p.is_warcraft() {
-                return button(text(label).size(tokens::FONT_CAPTION).color(if active {
-                    p.accent_text
-                } else {
-                    p.text_secondary
-                }))
-                .style(theme::segmented_tab_style(p, active))
-                .padding([6, 10])
-                .on_press_maybe(
-                    (!self.busy && !self.game_running)
-                        .then_some(Message::SelectClientBranch(branch)),
-                );
-            }
-            let underline = container(space::horizontal())
-                .width(tokens::NAV_UNDERLINE_WIDTH)
-                .height(tokens::NAV_UNDERLINE_HEIGHT)
-                .style(theme::nav_underline_style(p, active));
-            button(
-                column![
-                    text(label).font(theme::WOW_FONT).size(tokens::FONT_SECTION),
-                    underline,
-                ]
-                .spacing(tokens::SPACE_XS)
-                .align_x(Alignment::Center),
-            )
-            .style(theme::nav_tab_style(p, active))
-            .padding([4, 8])
-            .on_press_maybe(
-                (!self.busy && !self.game_running).then_some(Message::SelectClientBranch(branch)),
-            )
-        };
-
-        let mut footer = row![container(status_block).width(Length::Fill)]
-            .spacing(tokens::SPACE_MD)
-            .align_y(Alignment::Center);
-
-        if SERVER.features.forever {
-            let branch_row = row![
-                branch_btn("1.12", ClientBranch::Classic112),
-                branch_btn("Forever", ClientBranch::Forever116),
-            ];
-            let branch_widget: Element<'_, Message> = if p.is_warcraft() {
-                branch_row
-                    .spacing(tokens::SPACE_SM)
-                    .align_y(Alignment::Center)
-                    .into()
-            } else {
-                container(branch_row.spacing(3).padding(3))
-                    .style(theme::segmented_bar_style(p))
-                    .into()
-            };
-            footer = footer.push(branch_widget);
+        if primary_cta_button(
+            &mut right_ui,
+            primary_label,
+            p,
+            !self.busy && !self.game_running,
+        )
+        .clicked()
+        {
+            self.emit(Message::LaunchGame);
         }
 
-        footer = footer
-            .push(if self.busy {
-                button(text("Cancel").size(tokens::FONT_BODY))
-                    .style(theme::outlined_button_style(p))
-                    .padding([10, 18])
-                    .on_press(Message::CancelVerify)
+        if self.busy {
+            if outlined_button(&mut right_ui, "Cancel", p, true).clicked() {
+                self.emit(Message::CancelVerify);
+            }
+        } else if outlined_button(&mut right_ui, "Verify", p, !self.game_running).clicked() {
+            self.emit(Message::StartVerify);
+        }
+
+        if SERVER.features.forever {
+            let enabled = !self.busy && !self.game_running;
+            let draw_branch = |ui: &mut egui::Ui| {
+                ui.spacing_mut().item_spacing.x = if p.has_background {
+                    tokens::SPACE_SM
+                } else {
+                    3.0
+                };
+                if branch_tab_button(
+                    ui,
+                    "Forever",
+                    self.prefs.client_branch == ClientBranch::Forever116,
+                    p,
+                    enabled,
+                ) {
+                    self.emit(Message::SelectClientBranch(ClientBranch::Forever116));
+                }
+                if branch_tab_button(
+                    ui,
+                    "1.12",
+                    self.prefs.client_branch == ClientBranch::Classic112,
+                    p,
+                    enabled,
+                ) {
+                    self.emit(Message::SelectClientBranch(ClientBranch::Classic112));
+                }
+            };
+            if p.nav_style == crate::config::theme::NavStyle::PillBar {
+                p.segmented_bar_frame().show(&mut right_ui, |ui| {
+                    ui.horizontal(|ui| draw_branch(ui));
+                });
             } else {
-                button(text("Verify").size(tokens::FONT_BODY))
-                    .style(theme::outlined_button_style(p))
-                    .padding([10, 18])
-                    .on_press_maybe(
-                        (!self.busy && !self.game_running).then_some(Message::StartVerify),
-                    )
-            })
-            .push(
-                button(
-                    text(primary_label)
-                        .font(p.display_font())
-                        .size(if p.is_warcraft() {
-                            tokens::FONT_CTA
-                        } else {
-                            tokens::FONT_HEADING
-                        }),
-                )
-                .style(theme::primary_pill_btn_style(p))
-                .padding([12, 34])
-                .on_press_maybe((!self.busy && !self.game_running).then_some(Message::LaunchGame)),
-            );
+                draw_branch(&mut right_ui);
+            }
+        }
 
-        let has_bg = p.is_warcraft();
-        let foreground = container(
-            column![header_bar, center_content, footer]
-                .spacing(tokens::SPACE_LG)
-                .padding([10, 22])
-                .height(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(theme::window_shell_style(p, has_bg));
+        // Resize handles along outer edges
+        self.draw_resize_handles(&ctx);
 
-        let base_view: Element<'_, Message> = if has_bg {
-            let bg_handle = self
-                .background_handle
-                .as_ref()
-                .unwrap_or(&self.default_background_handle);
-            stack![
-                container(
-                    image(bg_handle.clone())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .content_fit(ContentFit::Cover),
-                )
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .clip(true),
-                foreground,
-            ]
-            .into()
-        } else {
-            foreground.into()
-        };
-
+        // Modals
         if self.show_settings {
-            stack![base_view, resize_handles(), modals::settings::view(self, p)].into()
+            modals::settings::ui(self, &ctx, p);
         } else if self.show_hd_pack_config {
-            stack![base_view, resize_handles(), modals::hd_packs::view(self, p)].into()
-        } else if let Some(ref addon) = self.selected_addon {
-            stack![
-                base_view,
-                resize_handles(),
-                modals::addon_detail::view(addon, p)
-            ]
-            .into()
-        } else {
-            stack![base_view, resize_handles()].into()
+            modals::hd_packs::ui(self, &ctx, p);
+        } else if let Some(addon) = self.selected_addon.clone() {
+            modals::addon_detail::ui(self, &ctx, &addon, p);
         }
     }
 }

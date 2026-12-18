@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
+use crate::ui::task::{UiTask as Task, stream_channel};
 use futures::SinkExt;
-use iced::{Task, window};
 
 use crate::config::{ClientBranch, is_valid_client_dir};
 use crate::core::{auth, forever, launcher, news, updater};
@@ -110,14 +110,14 @@ impl OctoApp {
             Message::StartVerify => {
                 if self.prefs.client_branch == ClientBranch::Forever116 {
                     let Some(dir) = self.prefs.forever_dir.clone() else {
-                        return Some(self.update(Message::PickClientDirForInstall));
+                        return Some(Task::done(Message::PickClientDirForInstall));
                     };
                     self.busy = true;
                     self.progress = Some(0.0);
                     self.cancel_flag.store(false, Ordering::Relaxed);
                     let cancel = self.cancel_flag.clone();
                     self.status_line = "Checking Forever 1.16 manifest...".to_string();
-                    return Some(Task::stream(iced::stream::channel(
+                    return Some(stream_channel(
                         32,
                         move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                             let res = forever::sync_forever_client(
@@ -131,10 +131,10 @@ impl OctoApp {
                             .map_err(|e| e.to_string());
                             let _ = output.send(Message::VerifyFinished(res)).await;
                         },
-                    )));
+                    ));
                 }
                 let Some(dir) = self.prefs.client_dir.clone() else {
-                    return Some(self.update(Message::PickClientDir));
+                    return Some(Task::done(Message::PickClientDir));
                 };
                 self.busy = true;
                 self.progress = Some(0.0);
@@ -152,7 +152,7 @@ impl OctoApp {
                 } else {
                     "Verifying client files (HTTPS)...".to_string()
                 };
-                Some(Task::stream(iced::stream::channel(
+                Some(stream_channel(
                     32,
                     move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                         let res = updater::verify_and_update(
@@ -169,7 +169,7 @@ impl OctoApp {
                         .map_err(|e| e.to_string());
                         let _ = output.send(Message::VerifyFinished(res)).await;
                     },
-                )))
+                ))
             }
             Message::VerifyProgress(p) => {
                 if p.bytes_total > 0 {
@@ -240,7 +240,7 @@ impl OctoApp {
             Message::LaunchGame => {
                 if self.prefs.client_branch == ClientBranch::Forever116 {
                     let Some(dir) = self.prefs.forever_dir.as_deref() else {
-                        return Some(self.update(Message::PickClientDirForInstall));
+                        return Some(Task::done(Message::PickClientDirForInstall));
                     };
                     if !forever::is_valid_forever_dir(std::path::Path::new(dir)) {
                         self.status_line =
@@ -261,7 +261,7 @@ impl OctoApp {
                     ));
                 }
                 let Some(dir) = self.prefs.client_dir.as_deref() else {
-                    return Some(self.update(Message::PickClientDirForInstall));
+                    return Some(Task::done(Message::PickClientDirForInstall));
                 };
                 if !is_valid_client_dir(std::path::Path::new(dir)) {
                     self.status_line =
@@ -288,10 +288,10 @@ impl OctoApp {
                         self.last_game_launch = Some(std::time::Instant::now());
                         self.status_line = "Game is running.".to_string();
                         if self.prefs.exit_on_launch {
-                            return Some(iced::exit());
+                            return Some(Task::done(Message::CloseWindow));
                         }
                         if self.prefs.minimize_to_tray_on_play && self.tray.is_some() {
-                            return Some(window::oldest().map(Message::WindowHideToTrayReady));
+                            return Some(Task::done(Message::WindowHideToTray));
                         }
                     }
                     Err(err) => self.status_line = format!("Launch failed: {err}"),
@@ -325,7 +325,7 @@ impl OctoApp {
                         if self.status_line == "Game is running." {
                             self.status_line = "Ready.".to_string();
                         }
-                        if self.window_hidden || self.main_window.is_none() {
+                        if self.window_hidden {
                             return Some(Task::done(Message::WindowShowReady));
                         }
                     }

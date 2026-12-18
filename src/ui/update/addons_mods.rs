@@ -1,4 +1,4 @@
-use iced::Task;
+use crate::ui::task::{UiTask as Task, stream_channel};
 
 use crate::core::addons;
 use crate::core::catalogs::{self, AddonCatalogEntry};
@@ -102,7 +102,7 @@ impl OctoApp {
                 self.show_custom_addon = false;
                 self.custom_addon_name.clear();
                 self.custom_addon_url.clear();
-                Some(self.update(Message::InstallAddon(name, url, None)))
+                Some(Task::done(Message::InstallAddon(name, url, None)))
             }
             Message::InstallAddon(name, url, branch) => {
                 let Some(dir) = self.prefs.client_dir.clone() else {
@@ -133,7 +133,7 @@ impl OctoApp {
                 match addons::remove_addon(std::path::Path::new(dir), &name) {
                     Ok(()) => {
                         self.status_line = format!("Removed addon {name}");
-                        return Some(self.update(Message::LoadAddons));
+                        return Some(Task::done(Message::LoadAddons));
                     }
                     Err(err) => self.status_line = format!("Failed to remove {name}: {err}"),
                 }
@@ -144,7 +144,7 @@ impl OctoApp {
                 match res {
                     Ok(msg) => {
                         self.status_line = msg;
-                        return Some(self.update(Message::LoadAddons));
+                        return Some(Task::done(Message::LoadAddons));
                     }
                     Err(err) => self.status_line = format!("Addon error: {err}"),
                 }
@@ -446,7 +446,7 @@ impl OctoApp {
                     .store(false, std::sync::atomic::Ordering::Relaxed);
                 let cancel = self.cancel_flag.clone();
                 self.status_line = format!("Installing {}...", pack.name);
-                Some(Task::stream(iced::stream::channel(
+                Some(stream_channel(
                     32,
                     move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                         use futures::SinkExt;
@@ -464,7 +464,7 @@ impl OctoApp {
                         .map_err(|e| e.to_string());
                         let _ = output.send(Message::HdPackDone(res)).await;
                     },
-                )))
+                ))
             }
             Message::DeleteHdPack(id) => {
                 let Some(dir) = self.prefs.client_dir.clone() else {
@@ -525,7 +525,7 @@ impl OctoApp {
                     .store(false, std::sync::atomic::Ordering::Relaxed);
                 let cancel = self.cancel_flag.clone();
                 self.status_line = format!("Enabling {}...", file_def.install_as);
-                Some(Task::stream(iced::stream::channel(
+                Some(stream_channel(
                     32,
                     move |mut output: futures::channel::mpsc::Sender<Message>| async move {
                         use futures::SinkExt;
@@ -543,7 +543,7 @@ impl OctoApp {
                         .map_err(|e| e.to_string());
                         let _ = output.send(Message::HdPackDone(res)).await;
                     },
-                )))
+                ))
             }
             Message::DeleteHdFile(idx) => {
                 let Some(dir) = self.prefs.client_dir.clone() else {

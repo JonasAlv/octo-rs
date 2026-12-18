@@ -1,108 +1,117 @@
-use iced::widget::{button, column, container, row, scrollable, space, text, toggler};
-use iced::{Alignment, Element, Length};
+use egui::{Align, Color32, Layout, RichText, ScrollArea};
 
 use crate::ui::app::{Message, OctoApp};
-use crate::ui::theme::{self, Palette, icons, tabler_icon};
+use crate::ui::theme::{Palette, icons};
 use crate::ui::tokens;
-use crate::ui::widgets::circle_btn;
+use crate::ui::widgets::{ghost_icon_button, subtle_rule, toggle_switch};
 
-pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
-    let mut rows = column![].spacing(0);
-    for (idx, file) in app.hd_files_catalog.iter().enumerate() {
-        if idx > 0 {
-            rows = rows.push(theme::subtle_rule(p));
-        }
-        let active = app.hd_disk_state.is_file_active(&file.install_as);
-        let parked = app.hd_disk_state.is_file_parked(&file.install_as);
-        let on_disk = active || parked;
+pub fn ui(app: &OctoApp, ctx: &egui::Context, p: Palette) {
+    let rect = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("hd_packs_backdrop"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let resp = ui.allocate_rect(rect, egui::Sense::click());
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(0, 0, 0, 165),
+            );
+            if resp.clicked() {
+                app.emit(Message::ToggleHdPackConfig(false));
+            }
+        });
 
-        let status_label = if active {
-            "Active"
-        } else if parked {
-            "Disabled (cached on disk)"
-        } else {
-            "Not downloaded"
-        };
-
-        let mut row_el = row![
-            column![
-                row![
-                    text(file.label.clone())
-                        .size(tokens::FONT_BODY)
-                        .color(p.text_primary),
-                    text(format!("{} · {}", file.install_as, file.size_label))
+    egui::Window::new("Configure Individual HD Packs")
+        .id(egui::Id::unique("hd_packs_modal"))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .fixed_size(egui::Vec2::new(620.0, 480.0))
+        .frame(p.panel_frame().inner_margin(egui::Margin::same(20)))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Configure Individual HD Packs")
+                            .font(p.display_font_id(tokens::FONT_CTA))
+                            .color(p.heading_color()),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Toggling off keeps .mpq.disabled on disk; use Trash icon to delete files.",
+                        )
                         .size(tokens::FONT_CAPTION)
                         .color(p.text_muted),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-                text(status_label)
-                    .size(tokens::FONT_CAPTION)
-                    .color(if active {
-                        p.accent_fg
-                    } else {
-                        p.text_secondary
-                    }),
-            ]
-            .spacing(2)
-            .width(Length::Fill),
-        ]
-        .spacing(tokens::SPACE_SM)
-        .padding([10, 14])
-        .align_y(Alignment::Center);
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ghost_icon_button(ui, icons::CLOSE, tokens::ICON_SM, p.text_secondary, p)
+                        .clicked()
+                    {
+                        app.emit(Message::ToggleHdPackConfig(false));
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            subtle_rule(ui, p);
+            ui.add_space(8.0);
 
-        if on_disk {
-            row_el = row_el.push(
-                button(tabler_icon(icons::TRASH, tokens::ICON_MD).color(p.danger))
-                    .style(theme::ghost_button_style(p))
-                    .padding(tokens::PAD_ICON_BTN)
-                    .on_press(Message::DeleteHdFile(idx)),
-            );
-        }
-
-        row_el = row_el.push(
-            toggler(active)
-                .style(theme::cosmic_toggler_style(p))
-                .on_toggle(move |v| Message::ToggleHdFile(idx, v)),
-        );
-
-        rows = rows.push(row_el);
-    }
-
-    let modal_card = container(
-        column![
-            row![
-                column![
-                    text("Configure Individual HD Packs")
-                        .font(p.display_font())
-                        .size(tokens::FONT_CTA)
-                        .color(p.heading_color()),
-                    text(
-                        "Toggling off keeps .mpq.disabled on disk; use Trash icon to delete files."
-                    )
-                    .size(tokens::FONT_CAPTION)
-                    .color(p.text_muted),
-                ]
-                .spacing(2),
-                space::horizontal(),
-                circle_btn(icons::CLOSE, p, Message::ToggleHdPackConfig(false)),
-            ]
-            .align_y(Alignment::Center),
-            theme::subtle_rule(p),
-            scrollable(container(rows).style(theme::grouped_card_style(p))).height(Length::Fill),
-        ]
-        .spacing(tokens::SPACE_MD)
-        .padding([18, 22]),
-    )
-    .style(theme::surface_card_style(p))
-    .width(680)
-    .height(520);
-
-    container(modal_card)
-        .style(theme::modal_backdrop_style)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .align_y(Alignment::Center)
-        .into()
+            ScrollArea::vertical()
+                .id_salt("hd_files_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (idx, f) in app.hd_files_catalog.iter().enumerate() {
+                            if idx > 0 {
+                                subtle_rule(ui, p);
+                            }
+                            let enabled = app.hd_disk_state.is_file_active(&f.install_as);
+                            let disabled = app.hd_disk_state.is_file_parked(&f.install_as);
+                            let mut val = enabled;
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(14, 10))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                RichText::new(&f.install_as)
+                                                    .font(p.mono_font_id(tokens::FONT_BODY))
+                                                    .color(if enabled {
+                                                        p.accent_fg
+                                                    } else {
+                                                        p.text_primary
+                                                    }),
+                                            );
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "{} · {}",
+                                                    f.label, f.size_label
+                                                ))
+                                                    .size(tokens::FONT_CAPTION)
+                                                    .color(p.text_secondary),
+                                            );
+                                        });
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if toggle_switch(ui, &mut val, p).changed() {
+                                                app.emit(Message::ToggleHdFile(idx, val));
+                                            }
+                                            if (enabled || disabled)
+                                                && ghost_icon_button(
+                                                    ui,
+                                                    icons::TRASH,
+                                                    tokens::ICON_SM,
+                                                    p.danger,
+                                                    p,
+                                                )
+                                                .clicked()
+                                            {
+                                                app.emit(Message::DeleteHdFile(idx));
+                                            }
+                                        });
+                                    });
+                                });
+                        }
+                });
+        });
 }

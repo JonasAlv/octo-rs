@@ -1,328 +1,509 @@
-use iced::widget::{button, column, container, mouse_area, row, space, text, text_input, toggler};
-use iced::{Alignment, Element, Length, mouse, window};
+use egui::{
+    Align, Color32, CornerRadius, FontId, Layout, Rect, Response, RichText, Sense, Stroke, Ui,
+    Vec2, pos2,
+};
 
-use crate::ui::app::{Message, OctoApp, Tab};
-use crate::ui::theme::{self, Palette, icons, tabler_icon};
+use crate::config::theme::{NavStyle, SubTabsStyle};
+use crate::ui::theme::{Palette, icons};
 use crate::ui::tokens;
 
-pub fn seg_tab(
-    label: &'static str,
-    active: bool,
-    tab: Tab,
-    p: Palette,
-) -> Element<'static, Message> {
-    if p.nav_style == crate::config::theme::NavStyle::PillBar {
-        return button(text(label).size(tokens::FONT_BODY))
-            .style(theme::segmented_tab_style(p, active))
-            .padding(tokens::PAD_BTN)
-            .on_press(Message::SelectTab(tab))
-            .into();
-    }
-    let shadow_alpha = if p.is_dark { 0.65 } else { 0.24 };
-    let shadow_color = iced::Color::from_rgba(0.0, 0.0, 0.0, shadow_alpha);
-    let label_stack = iced::widget::stack![
-        container(
-            text(label)
-                .font(theme::WOW_FONT)
-                .size(tokens::FONT_NAV_TAB)
-                .color(shadow_color),
-        )
-        .padding(iced::Padding {
-            top: 1.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: 1.0,
-        }),
-        container(text(label).font(theme::WOW_FONT).size(tokens::FONT_NAV_TAB)).padding(
-            iced::Padding {
-                top: 0.0,
-                right: 1.0,
-                bottom: 1.0,
-                left: 0.0,
-            },
-        ),
-    ];
-    let underline = container(space::horizontal())
-        .width(tokens::NAV_UNDERLINE_WIDTH)
-        .height(tokens::NAV_UNDERLINE_HEIGHT)
-        .style(theme::nav_underline_style(p, active));
-
-    button(
-        column![label_stack, underline]
-            .spacing(tokens::SPACE_XS)
-            .align_x(Alignment::Center),
-    )
-    .style(theme::nav_tab_style(p, active))
-    .padding(tokens::PAD_NAV_TAB)
-    .on_press(Message::SelectTab(tab))
-    .into()
+pub fn icon_text(glyph: &str, size: f32, color: Color32) -> RichText {
+    RichText::new(glyph)
+        .font(Palette::tabler_font_id(size))
+        .color(color)
 }
 
-pub fn sub_tab_title<'a>(
-    label: &'static str,
+pub fn subtle_rule(ui: &mut Ui, p: Palette) {
+    let width = ui.available_width().max(1.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 1.0), Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::ZERO, p.divider);
+}
+
+pub fn accent_label(ui: &mut Ui, label: &str, size: f32, p: Palette) -> Response {
+    let font = FontId::proportional(size);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, p.accent_fg);
+    let (rect, resp) = ui.allocate_exact_size(galley.size() + Vec2::new(1.0, 1.0), Sense::hover());
+    let shadow_alpha = if p.is_dark { 166 } else { 61 };
+    let shadow = Color32::from_rgba_unmultiplied(0, 0, 0, shadow_alpha);
+    ui.painter().galley(
+        rect.min + Vec2::new(1.0, 1.0),
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), FontId::proportional(size), shadow),
+        shadow,
+    );
+    ui.painter().galley(rect.min, galley, p.accent_fg);
+    resp
+}
+
+pub fn nav_tab_button(ui: &mut Ui, label: &str, active: bool, p: Palette) -> bool {
+    if p.nav_style == NavStyle::PillBar {
+        return pill_tab_button(ui, label, active, p, [14.0, 6.0]);
+    }
+    let font = p.display_font_id(tokens::FONT_NAV_TAB);
+    let text_galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary);
+    let pad = Vec2::new(10.0, 6.0);
+    let size = Vec2::new(
+        text_galley.size().x + pad.x * 2.0,
+        text_galley.size().y + pad.y * 2.0 + tokens::SPACE_XS + tokens::NAV_UNDERLINE_HEIGHT,
+    );
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hovered = resp.hovered();
+    let fg = if active || hovered {
+        p.accent_fg
+    } else {
+        p.text_primary
+    };
+    let shadow_alpha = if p.is_dark { 166 } else { 61 };
+    let shadow = Color32::from_rgba_unmultiplied(0, 0, 0, shadow_alpha);
+    let text_pos = pos2(
+        rect.center().x - text_galley.size().x * 0.5,
+        rect.top() + pad.y,
+    );
+    let sg = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), shadow);
+    ui.painter()
+        .galley(text_pos + Vec2::new(1.0, 1.0), sg, shadow);
+    let fg_galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
+    ui.painter().galley(text_pos, fg_galley, fg);
+    if active {
+        let uw = tokens::NAV_UNDERLINE_WIDTH;
+        let uh = tokens::NAV_UNDERLINE_HEIGHT;
+        let uy = rect.bottom() - pad.y * 0.5 - uh;
+        let urect = Rect::from_min_size(pos2(rect.center().x - uw * 0.5, uy), Vec2::new(uw, uh));
+        ui.painter()
+            .rect_filled(urect, CornerRadius::same(1), p.accent_fg);
+    }
+    resp.clicked()
+}
+
+pub fn branch_tab_button(
+    ui: &mut Ui,
+    label: &str,
     active: bool,
     p: Palette,
-    on_press: Message,
-) -> Element<'a, Message> {
-    if p.nav_style == crate::config::theme::NavStyle::PillBar {
-        return button(text(label).size(tokens::FONT_BODY).color(if active {
-            p.accent_text
-        } else {
-            p.text_secondary
-        }))
-        .style(theme::segmented_tab_style(p, active))
-        .padding(tokens::PAD_BTN)
-        .on_press(on_press)
-        .into();
+    enabled: bool,
+) -> bool {
+    if p.nav_style == NavStyle::PillBar {
+        return ui
+            .add_enabled_ui(enabled, |ui| {
+                pill_tab_button(ui, label, active, p, [10.0, 5.0])
+            })
+            .inner;
     }
-    button(
-        text(label)
-            .font(theme::WOW_FONT)
-            .size(tokens::FONT_SECTION)
-            .color(if active {
-                p.accent_fg
+    let font = p.display_font_id(tokens::FONT_SECTION);
+    let text_galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.text_primary);
+    let pad = Vec2::new(8.0, 4.0);
+    let size = Vec2::new(
+        text_galley.size().x + pad.x * 2.0,
+        text_galley.size().y + pad.y * 2.0 + tokens::SPACE_XS + tokens::NAV_UNDERLINE_HEIGHT,
+    );
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let fg = if !enabled {
+        p.text_muted
+    } else if active || resp.hovered() {
+        p.accent_fg
+    } else {
+        p.text_primary
+    };
+    let text_pos = pos2(
+        rect.center().x - text_galley.size().x * 0.5,
+        rect.top() + pad.y,
+    );
+    let fg_galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
+    ui.painter().galley(text_pos, fg_galley, fg);
+    if active {
+        let uw = tokens::NAV_UNDERLINE_WIDTH;
+        let uh = tokens::NAV_UNDERLINE_HEIGHT;
+        let uy = rect.bottom() - pad.y * 0.5 - uh;
+        let urect = Rect::from_min_size(pos2(rect.center().x - uw * 0.5, uy), Vec2::new(uw, uh));
+        ui.painter()
+            .rect_filled(urect, CornerRadius::same(1), p.accent_fg);
+    }
+    enabled && resp.clicked()
+}
+
+pub fn pill_tab_button(
+    ui: &mut Ui,
+    label: &str,
+    active: bool,
+    p: Palette,
+    pad_xy: [f32; 2],
+) -> bool {
+    let font = FontId::proportional(tokens::FONT_CAPTION);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, p.text_primary);
+    let size = Vec2::new(
+        galley.size().x + pad_xy[0] * 2.0,
+        galley.size().y + pad_xy[1] * 2.0,
+    );
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let bg = if active {
+        Some(p.accent)
+    } else if resp.hovered() {
+        Some(p.elevated)
+    } else {
+        None
+    };
+    if let Some(fill) = bg {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(p.radii.pill), fill);
+    }
+    let fg = if active {
+        p.accent_text
+    } else {
+        p.text_secondary
+    };
+    let fg_galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::proportional(tokens::FONT_CAPTION),
+        fg,
+    );
+    ui.painter()
+        .galley(rect.center() - fg_galley.size() * 0.5, fg_galley, fg);
+    resp.clicked()
+}
+
+pub fn sub_tabs_bar(ui: &mut Ui, tabs: &[(&str, bool)], p: Palette) -> Option<usize> {
+    let mut clicked = None;
+    if p.sub_tabs_style == SubTabsStyle::Titles {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens::SPACE_MD;
+            for (idx, (label, active)) in tabs.iter().enumerate() {
+                let color = if *active {
+                    p.accent_fg
+                } else {
+                    p.text_secondary
+                };
+                let resp = ui.add(
+                    egui::Button::new(
+                        RichText::new(*label)
+                            .font(p.display_font_id(tokens::FONT_SECTION))
+                            .color(color),
+                    )
+                    .frame(false),
+                );
+                if resp.clicked() {
+                    clicked = Some(idx);
+                }
+            }
+        });
+    } else {
+        p.segmented_bar_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (idx, (label, active)) in tabs.iter().enumerate() {
+                    if pill_tab_button(ui, label, *active, p, [12.0, 5.0]) {
+                        clicked = Some(idx);
+                    }
+                }
+            });
+        });
+    }
+    clicked
+}
+
+pub fn icon_button(ui: &mut Ui, glyph: &str, size: f32, color: Color32, p: Palette) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size + 14.0), Sense::click());
+    if p.borderless_icon_buttons {
+        if resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(p.radii.pill), p.elevated);
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(p.radii.pill),
+                Stroke::new(1.0, p.card_border),
+                egui::StrokeKind::Inside,
+            );
+        }
+    } else {
+        let fill = if resp.hovered() { p.elevated } else { p.panel };
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(p.radii.pill), fill);
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(p.radii.pill),
+            Stroke::new(1.0, p.divider),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let fg = if p.borderless_icon_buttons && resp.hovered() {
+        p.accent_fg
+    } else {
+        color
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(glyph.to_owned(), Palette::tabler_font_id(size), fg);
+    ui.painter()
+        .galley(rect.center() - galley.size() * 0.5, galley, fg);
+    resp
+}
+
+pub fn ghost_icon_button(
+    ui: &mut Ui,
+    glyph: &str,
+    size: f32,
+    color: Color32,
+    p: Palette,
+) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size + 10.0), Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(p.radii.control), p.elevated);
+    }
+    let galley =
+        ui.painter()
+            .layout_no_wrap(glyph.to_owned(), Palette::tabler_font_id(size), color);
+    ui.painter()
+        .galley(rect.center() - galley.size() * 0.5, galley, color);
+    resp
+}
+
+pub fn ghost_button(ui: &mut Ui, label: impl Into<String>, color: Color32, p: Palette) -> Response {
+    let text = label.into();
+    let btn = egui::Button::new(RichText::new(text).size(tokens::FONT_CAPTION).color(color))
+        .fill(Color32::TRANSPARENT)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(p.radii.control));
+    ui.add(btn)
+}
+
+pub fn outlined_button(ui: &mut Ui, label: &str, p: Palette, enabled: bool) -> Response {
+    let btn = egui::Button::new(
+        RichText::new(label)
+            .size(tokens::FONT_BODY)
+            .color(if enabled {
+                p.text_primary
             } else {
-                p.text_secondary
+                p.text_muted
             }),
     )
-    .style(theme::ghost_button_style(p))
-    .padding([4, 6])
-    .on_press(on_press)
-    .into()
+    .fill(if enabled { p.card } else { p.panel })
+    .stroke(Stroke::new(
+        1.0,
+        if enabled { p.card_border } else { p.divider },
+    ))
+    .corner_radius(CornerRadius::same(p.radii.control))
+    .min_size(Vec2::new(0.0, 34.0));
+    ui.add_enabled(enabled, btn)
 }
 
-pub fn sub_tabs_bar<'a>(tabs: Vec<Element<'a, Message>>, p: Palette) -> Element<'a, Message> {
-    if p.sub_tabs_style == crate::config::theme::SubTabsStyle::Titles {
-        row(tabs)
-            .spacing(tokens::SPACE_MD)
-            .align_y(Alignment::Center)
-            .into()
+pub fn primary_cta_button(ui: &mut Ui, label: &str, p: Palette, enabled: bool) -> Response {
+    let font = p.display_font_id(if p.has_background {
+        tokens::FONT_CTA
     } else {
-        container(row(tabs).spacing(4).align_y(Alignment::Center))
-            .style(theme::segmented_bar_style(p))
-            .padding(4)
-            .into()
-    }
-}
-
-pub fn circle_btn(glyph: &'static str, p: Palette, msg: Message) -> Element<'static, Message> {
-    button(tabler_icon(glyph, tokens::ICON_SM).color(p.text_secondary))
-        .style(theme::circle_icon_btn_style(p))
-        .padding(tokens::PAD_ICON_BTN)
-        .on_press(msg)
-        .into()
-}
-
-pub fn accent_text<'a, Message: 'a>(
-    label: impl Into<String>,
-    size: u32,
-    p: Palette,
-) -> Element<'a, Message> {
-    let s = label.into();
-    let shadow_alpha = if p.is_dark { 0.65 } else { 0.24 };
-    let shadow_color = iced::Color::from_rgba(0.0, 0.0, 0.0, shadow_alpha);
-    iced::widget::stack![
-        container(
-            text(s.clone())
-                .size(size)
-                .color(shadow_color)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        )
-        .padding(iced::Padding {
-            top: 1.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: 1.0,
-        }),
-        container(
-            text(s)
-                .size(size)
-                .color(p.accent_fg)
-                .wrapping(text::Wrapping::WordOrGlyph),
-        )
-        .padding(iced::Padding {
-            top: 0.0,
-            right: 1.0,
-            bottom: 1.0,
-            left: 0.0,
-        }),
-    ]
-    .into()
-}
-
-fn labeled_row_title<'a>(
-    label: &'static str,
-    highlighted: bool,
-    recommended: bool,
-    p: Palette,
-) -> Element<'a, Message> {
-    let label_el: Element<'a, Message> = if highlighted {
-        accent_text(label, tokens::FONT_BODY, p)
+        tokens::FONT_HEADING
+    });
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), p.accent_text);
+    let size = Vec2::new(galley.size().x + 68.0, galley.size().y + 22.0);
+    let sense = if enabled {
+        Sense::click()
     } else {
-        text(label)
-            .size(tokens::FONT_BODY)
-            .color(p.text_primary)
-            .into()
+        Sense::hover()
     };
-    if recommended {
-        row![
-            label_el,
-            tabler_icon(icons::STAR, tokens::ICON_XS).color(p.accent_fg),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .into()
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let (bg, fg, border_col, border_w) = if !enabled {
+        (p.elevated, p.text_muted, p.divider, 1.0)
+    } else if p.cta_shadow {
+        let fill = if resp.hovered() {
+            p.cta_hover
+        } else {
+            p.accent
+        };
+        (fill, p.accent_text, p.cta_border, 1.5)
     } else {
-        label_el
+        let fill = if resp.hovered() {
+            Color32::from_rgb(
+                p.accent.r().saturating_add(15),
+                p.accent.g().saturating_add(15),
+                p.accent.b().saturating_add(15),
+            )
+        } else {
+            p.accent
+        };
+        (fill, p.accent_text, Color32::TRANSPARENT, 0.0)
+    };
+    if enabled && p.cta_shadow {
+        let shadow_shape = p
+            .cta_shadow_val()
+            .as_shape(rect, CornerRadius::same(p.radii.control));
+        ui.painter().add(shadow_shape);
     }
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(p.radii.control), bg);
+    if border_w > 0.0 {
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(p.radii.control),
+            Stroke::new(border_w, border_col),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let fg_galley = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
+    ui.painter()
+        .galley(rect.center() - fg_galley.size() * 0.5, fg_galley, fg);
+    resp
 }
 
-pub fn cosmic_toggle_row<'a, F>(
-    label: &'static str,
-    desc: &'static str,
+pub fn toggle_switch(ui: &mut Ui, on: &mut bool, p: Palette) -> Response {
+    let desired_size = Vec2::new(38.0, 20.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired_size, Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let radius = rect.height() * 0.5;
+    let bg = if *on { p.accent } else { p.elevated };
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(radius as u8), bg);
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(radius as u8),
+        Stroke::new(1.0, p.divider),
+        egui::StrokeKind::Inside,
+    );
+    let knob_x = if *on {
+        rect.right() - radius
+    } else {
+        rect.left() + radius
+    };
+    let knob_col = if *on { p.accent_text } else { p.text_secondary };
+    ui.painter()
+        .circle_filled(pos2(knob_x, rect.center().y), radius - 3.0, knob_col);
+    response
+}
+
+pub fn toggle_row(
+    ui: &mut Ui,
+    label: &str,
+    desc: &str,
     checked: bool,
     recommended: bool,
     p: Palette,
-    on_toggle: F,
-) -> Element<'a, Message>
-where
-    F: Fn(bool) -> Message + 'a,
-{
-    row![
-        column![
-            labeled_row_title(label, checked, recommended, p),
-            text(desc)
-                .size(tokens::FONT_CAPTION)
-                .color(p.text_secondary),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        toggler(checked)
-            .style(theme::cosmic_toggler_style(p))
-            .on_toggle(on_toggle),
-    ]
-    .spacing(tokens::SPACE_MD)
-    .padding(tokens::PAD_ROW)
-    .align_y(Alignment::Center)
-    .into()
+) -> Option<bool> {
+    let mut val = checked;
+    let mut changed = None;
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 11))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width((ui.available_width() - 54.0).max(120.0));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if val {
+                            accent_label(ui, label, tokens::FONT_BODY, p);
+                        } else {
+                            ui.label(
+                                RichText::new(label)
+                                    .size(tokens::FONT_BODY)
+                                    .color(p.text_primary),
+                            );
+                        }
+                        if recommended {
+                            ui.label(icon_text(icons::STAR, tokens::ICON_XS, p.accent_fg));
+                        }
+                    });
+                    ui.label(
+                        RichText::new(desc)
+                            .size(tokens::FONT_CAPTION)
+                            .color(p.text_secondary),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if toggle_switch(ui, &mut val, p).changed() {
+                        changed = Some(val);
+                    }
+                });
+            });
+        });
+    changed
 }
 
-pub fn cosmic_input_row<'a, F>(
-    label: &'static str,
-    desc: &'static str,
-    value: &str,
+pub fn input_row(
+    ui: &mut Ui,
+    label: &str,
+    desc: &str,
+    value: &mut String,
     recommended: bool,
     p: Palette,
-    on_input: F,
-) -> Element<'a, Message>
-where
-    F: Fn(String) -> Message + 'a,
-{
-    row![
-        column![
-            labeled_row_title(label, false, recommended, p),
-            text(desc)
-                .size(tokens::FONT_CAPTION)
-                .color(p.text_secondary),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        text_input("", value)
-            .style(theme::cosmic_input_style(p))
-            .font(p.mono_font())
-            .on_input(on_input)
-            .size(tokens::FONT_BODY)
-            .width(tokens::INPUT_NUMERIC_WIDTH),
-    ]
-    .spacing(tokens::SPACE_MD)
-    .padding(tokens::PAD_ROW)
-    .align_y(Alignment::Center)
-    .into()
+) -> bool {
+    let mut changed = false;
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 11))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width(
+                        (ui.available_width() - tokens::INPUT_NUMERIC_WIDTH - 24.0).max(120.0),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(
+                            RichText::new(label)
+                                .size(tokens::FONT_BODY)
+                                .color(p.text_primary),
+                        );
+                        if recommended {
+                            ui.label(icon_text(icons::STAR, tokens::ICON_XS, p.accent_fg));
+                        }
+                    });
+                    ui.label(
+                        RichText::new(desc)
+                            .size(tokens::FONT_CAPTION)
+                            .color(p.text_secondary),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(value)
+                            .font(p.mono_font_id(tokens::FONT_BODY))
+                            .desired_width(tokens::INPUT_NUMERIC_WIDTH),
+                    );
+                    if resp.changed() {
+                        changed = true;
+                    }
+                });
+            });
+        });
+    changed
 }
 
-fn resize_edge(
-    dir: window::Direction,
-    cursor: mouse::Interaction,
-    width: Length,
-    height: Length,
-) -> Element<'static, Message> {
-    mouse_area(container(space::horizontal()).width(width).height(height))
-        .interaction(cursor)
-        .on_press(Message::ResizeWindow(dir))
-        .into()
-}
-
-pub fn resize_handles() -> Element<'static, Message> {
-    let e = tokens::RESIZE_EDGE;
-    column![
-        row![
-            resize_edge(
-                window::Direction::NorthWest,
-                mouse::Interaction::ResizingDiagonallyDown,
-                Length::Fixed(e),
-                Length::Fixed(e)
-            ),
-            resize_edge(
-                window::Direction::North,
-                mouse::Interaction::ResizingVertically,
-                Length::Fill,
-                Length::Fixed(e)
-            ),
-            resize_edge(
-                window::Direction::NorthEast,
-                mouse::Interaction::ResizingDiagonallyUp,
-                Length::Fixed(e),
-                Length::Fixed(e)
-            ),
-        ],
-        row![
-            resize_edge(
-                window::Direction::West,
-                mouse::Interaction::ResizingHorizontally,
-                Length::Fixed(e),
-                Length::Fill
-            ),
-            space::horizontal(),
-            resize_edge(
-                window::Direction::East,
-                mouse::Interaction::ResizingHorizontally,
-                Length::Fixed(e),
-                Length::Fill
-            ),
-        ]
-        .height(Length::Fill),
-        row![
-            resize_edge(
-                window::Direction::SouthWest,
-                mouse::Interaction::ResizingDiagonallyUp,
-                Length::Fixed(e),
-                Length::Fixed(e)
-            ),
-            resize_edge(
-                window::Direction::South,
-                mouse::Interaction::ResizingVertically,
-                Length::Fill,
-                Length::Fixed(e)
-            ),
-            resize_edge(
-                window::Direction::SouthEast,
-                mouse::Interaction::ResizingDiagonallyDown,
-                Length::Fixed(e),
-                Length::Fixed(e)
-            ),
-        ],
-    ]
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
-}
-
-pub fn render_tab_content(app: &OctoApp, tab: Tab, p: Palette) -> Element<'_, Message> {
-    match tab {
-        Tab::News => super::tabs::news::view(app, p),
-        Tab::Addons => super::tabs::addons::view(app, p),
-        Tab::Mods => super::tabs::mods::view(app, p),
-        Tab::Artworks => super::tabs::artworks::view(app, p),
-        Tab::Theme => super::tabs::theme::view(app, p),
+pub fn draw_cover_image(
+    painter: &egui::Painter,
+    rect: Rect,
+    tex_id: egui::TextureId,
+    tex_size: Vec2,
+) {
+    if tex_size.x <= 0.0 || tex_size.y <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
     }
+    let tex_aspect = tex_size.x / tex_size.y;
+    let rect_aspect = rect.width() / rect.height();
+    let uv = if rect_aspect > tex_aspect {
+        let h = tex_aspect / rect_aspect;
+        let y0 = (1.0 - h) * 0.5;
+        Rect::from_min_max(pos2(0.0, y0), pos2(1.0, y0 + h))
+    } else {
+        let w = rect_aspect / tex_aspect;
+        let x0 = (1.0 - w) * 0.5;
+        Rect::from_min_max(pos2(x0, 0.0), pos2(x0 + w, 1.0))
+    };
+    painter.image(tex_id, rect, uv, Color32::WHITE);
 }

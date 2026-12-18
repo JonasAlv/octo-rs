@@ -1,154 +1,208 @@
-use iced::widget::{button, column, container, row, scrollable, space, stack, text};
-use iced::{Alignment, Element, Length};
+use egui::{Align, Layout, RichText, ScrollArea, Ui, Vec2};
 
 use crate::core::news::NewsItem;
 use crate::ui::app::{Message, OctoApp};
-use crate::ui::theme::{self, Palette, icons, tabler_icon};
+use crate::ui::theme::{Palette, icons};
 use crate::ui::tokens;
-use crate::ui::widgets::accent_text;
+use crate::ui::widgets::{accent_label, ghost_icon_button, icon_text, subtle_rule};
 
-pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
-    let left_card = news_column_card("Announcements", &app.announcements, app.news_loading, p);
-    let right_card = news_column_card("Patch Notes", &app.patch_notes, app.news_loading, p);
+pub fn ui(app: &OctoApp, ui: &mut Ui, p: Palette) {
+    let total_w = ui.available_width();
+    let total_h = ui.available_height();
+    let col_w = ((total_w - tokens::SPACE_LG) * 0.5).max(160.0);
 
-    row![left_card, right_card]
-        .spacing(tokens::SPACE_LG)
-        .height(Length::Fill)
-        .into()
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = tokens::SPACE_LG;
+        news_column(
+            app,
+            ui,
+            "Announcements",
+            &app.announcements,
+            app.news_loading,
+            Vec2::new(col_w, total_h),
+            p,
+        );
+        news_column(
+            app,
+            ui,
+            "Patch Notes",
+            &app.patch_notes,
+            app.news_loading,
+            Vec2::new(col_w, total_h),
+            p,
+        );
+    });
 }
 
-fn news_column_card<'a>(
-    heading: &'static str,
-    items: &'a [NewsItem],
+fn news_column(
+    app: &OctoApp,
+    ui: &mut Ui,
+    heading: &str,
+    items: &[NewsItem],
     loading: bool,
+    size: Vec2,
     p: Palette,
-) -> Element<'a, Message> {
-    let header = container(stack![
-        container(
-            text(heading)
-                .font(p.display_font())
-                .size(if p.is_warcraft() {
-                    tokens::FONT_PANEL_TITLE
-                } else {
-                    tokens::FONT_HEADING
-                })
-                .color(p.heading_color()),
-        )
-        .width(Length::Fill)
-        .align_x(Alignment::Center)
-        .padding([2, 0]),
-        container(
-            button(tabler_icon(icons::REFRESH, tokens::ICON_MD).color(p.text_secondary))
-                .style(theme::ghost_button_style(p))
-                .padding([4, 6])
-                .on_press(Message::LoadNews),
-        )
-        .width(Length::Fill)
-        .align_x(Alignment::End),
-    ])
-    .padding([14, 18]);
+) {
+    ui.allocate_ui(size, |ui| {
+        p.panel_frame().show(ui, |ui| {
+            ui.set_min_size(size - Vec2::splat(2.0));
+            ui.set_max_size(size - Vec2::splat(2.0));
 
-    let mut body = column![].spacing(0);
-    if loading && items.is_empty() {
-        body = body.push(
-            container(
-                text("Loading...")
-                    .size(tokens::FONT_BODY)
-                    .color(p.text_muted),
-            )
-            .padding([14, 18]),
-        );
-    } else if items.is_empty() {
-        body = body.push(
-            container(
-                text("No posts available.")
-                    .size(tokens::FONT_BODY)
-                    .color(p.text_muted),
-            )
-            .padding([14, 18]),
-        );
-    } else {
-        for (idx, item) in items.iter().enumerate() {
-            if idx > 0 {
-                body = body.push(theme::subtle_rule(p));
-            }
-            let mut card_col = column![
-                row![
-                    text(item.title.clone())
-                        .size(tokens::FONT_HEADING)
-                        .color(p.text_primary)
-                        .wrapping(text::Wrapping::WordOrGlyph),
-                    space::horizontal(),
-                    text(format_simple_date(&item.date))
-                        .font(p.mono_font())
-                        .size(tokens::FONT_CAPTION)
-                        .color(p.text_muted),
-                ]
-                .align_y(Alignment::Center),
-            ]
-            .spacing(tokens::SPACE_XS);
-
-            if let Some(author) = &item.author {
-                card_col = card_col.push(
-                    text(format!("by {author}"))
-                        .size(tokens::FONT_CAPTION)
-                        .color(p.text_muted),
-                );
-            }
-            card_col = card_col.push(
-                text(clean_snippet(&item.body))
-                    .size(tokens::FONT_BODY)
-                    .color(p.text_primary),
+            // Header with centered title and right-aligned refresh icon
+            let header_h = 44.0;
+            let (hrect, _) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width(), header_h),
+                egui::Sense::hover(),
             );
-            if let Some(url) = &item.url {
-                card_col = card_col.push(
-                    button(
-                        row![
-                            tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_SM).color(p.accent_fg),
-                            accent_text("Read more", tokens::FONT_CAPTION, p),
-                        ]
-                        .spacing(5)
-                        .align_y(Alignment::Center),
-                    )
-                    .style(theme::ghost_button_style(p))
-                    .padding([2, 0])
-                    .on_press(Message::OpenUrl(url.clone())),
-                );
+            let title_font = p.display_font_id(if p.has_background {
+                tokens::FONT_PANEL_TITLE
+            } else {
+                tokens::FONT_HEADING
+            });
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(heading.to_owned(), title_font, p.heading_color());
+            ui.painter().galley(
+                hrect.center() - galley.size() * 0.5,
+                galley,
+                p.heading_color(),
+            );
+
+            let btn_rect = egui::Rect::from_center_size(
+                egui::pos2(hrect.right() - 24.0, hrect.center().y),
+                Vec2::splat(28.0),
+            );
+            let mut btn_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(btn_rect)
+                    .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+            );
+            if ghost_icon_button(
+                &mut btn_ui,
+                icons::REFRESH,
+                tokens::ICON_MD,
+                p.text_secondary,
+                p,
+            )
+            .clicked()
+            {
+                app.emit(Message::LoadNews);
             }
-            body = body.push(container(card_col).padding([14, 18]));
-        }
-    }
 
-    container(column![
-        header,
-        theme::subtle_rule(p),
-        scrollable(body)
-            .direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::new().width(4).scroller_width(4),
-            ))
-            .height(Length::Fill),
-    ])
-    .style(theme::surface_card_style(p))
-    .width(Length::FillPortion(1))
-    .height(Length::Fill)
-    .into()
-}
+            subtle_rule(ui, p);
 
-fn clean_snippet(raw: &str) -> String {
-    raw.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+            ScrollArea::vertical()
+                .id_salt(("news_scroll", heading))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if loading && items.is_empty() {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(18, 14))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("Loading...")
+                                        .size(tokens::FONT_BODY)
+                                        .color(p.text_muted),
+                                );
+                            });
+                    } else if items.is_empty() {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(18, 14))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("No posts available.")
+                                        .size(tokens::FONT_BODY)
+                                        .color(p.text_muted),
+                                );
+                            });
+                    } else {
+                        for (idx, item) in items.iter().enumerate() {
+                            if idx > 0 {
+                                subtle_rule(ui, p);
+                            }
+                            egui::Frame::new()
+                                .inner_margin(egui::Margin::symmetric(18, 14))
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = tokens::SPACE_XS;
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(&item.title)
+                                                    .size(tokens::FONT_HEADING)
+                                                    .color(p.text_primary),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        RichText::new(format_simple_date(
+                                                            &item.date,
+                                                        ))
+                                                        .font(p.mono_font_id(tokens::FONT_CAPTION))
+                                                        .color(p.text_muted),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        if let Some(author) = &item.author {
+                                            ui.label(
+                                                RichText::new(format!("by {author}"))
+                                                    .size(tokens::FONT_CAPTION)
+                                                    .color(p.text_muted),
+                                            );
+                                        }
+                                        ui.label(
+                                            RichText::new(clean_snippet(&item.body))
+                                                .size(tokens::FONT_BODY)
+                                                .color(p.text_primary),
+                                        );
+                                        if let Some(url) = &item.url {
+                                            let resp = ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 5.0;
+                                                ui.label(icon_text(
+                                                    icons::LINK_EXTERNAL,
+                                                    tokens::ICON_SM,
+                                                    p.accent_fg,
+                                                ));
+                                                accent_label(
+                                                    ui,
+                                                    "Read more",
+                                                    tokens::FONT_CAPTION,
+                                                    p,
+                                                )
+                                            });
+                                            if resp
+                                                .response
+                                                .interact(egui::Sense::click())
+                                                .clicked()
+                                                || resp
+                                                    .inner
+                                                    .interact(egui::Sense::click())
+                                                    .clicked()
+                                            {
+                                                app.emit(Message::OpenUrl(url.clone()));
+                                            }
+                                        }
+                                    });
+                                });
+                        }
+                    }
+                });
+        });
+    });
 }
 
 fn format_simple_date(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
-        return dt.format("%b %d, %Y").to_string();
+    raw.split('T').next().unwrap_or(raw).to_string()
+}
+
+fn clean_snippet(body: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.chars().count() > 260 {
+        let mut s: String = trimmed.chars().take(260).collect();
+        s.push_str("...");
+        s
+    } else {
+        trimmed.to_string()
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(trimmed) {
-        return dt.format("%b %d, %Y").to_string();
-    }
-    trimmed.split('T').next().unwrap_or(trimmed).to_string()
 }

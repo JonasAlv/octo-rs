@@ -1,281 +1,301 @@
-#[cfg(target_os = "linux")]
-use iced::widget::pick_list;
-use iced::widget::{button, column, container, row, space, text, text_input};
-use iced::{Alignment, Element, Length};
+use egui::{Align, Color32, Layout, RichText, ScrollArea};
 
 use crate::config::ServerKind;
-#[cfg(target_os = "linux")]
-use crate::platform;
 use crate::ui::app::{Message, OctoApp};
-use crate::ui::theme::{self, Palette, icons};
+use crate::ui::theme::{Palette, icons};
 use crate::ui::tokens;
-use crate::ui::widgets::{accent_text, circle_btn, cosmic_toggle_row};
+use crate::ui::widgets::{
+    ghost_icon_button, outlined_button, pill_tab_button, subtle_rule, toggle_switch,
+};
 
-pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
-    #[cfg(target_os = "linux")]
-    let (proton_names, selected_proton) = {
-        let mut names = vec!["Auto (UMU GE-Proton)".to_string()];
-        names.extend(app.proton_versions.iter().map(|v| v.name.clone()));
-        if platform::has_wine_cachyos() {
-            names.push("wine-cachyOS".to_string());
-        }
-        names.push("System Wine".to_string());
-
-        let selected = if !app.prefs.use_proton {
-            if app.prefs.proton_path.as_deref() == Some(platform::WINE_CACHYOS_BIN) {
-                Some("wine-cachyOS".to_string())
-            } else {
-                Some("System Wine".to_string())
+pub fn ui(app: &mut OctoApp, ctx: &egui::Context, p: Palette) {
+    let rect = ctx.content_rect();
+    egui::Area::new(egui::Id::unique("settings_backdrop"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            let resp = ui.allocate_rect(rect, egui::Sense::click());
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::ZERO,
+                Color32::from_rgba_unmultiplied(0, 0, 0, 165),
+            );
+            if resp.clicked() {
+                app.emit(Message::ToggleSettings(false));
             }
-        } else {
-            app.prefs
-                .proton_path
-                .as_deref()
-                .and_then(|path| {
-                    app.proton_versions
-                        .iter()
-                        .find(|v| v.path.to_string_lossy() == path)
-                        .map(|v| v.name.clone())
-                })
-                .or_else(|| Some("Auto (UMU GE-Proton)".to_string()))
-        };
-        (names, selected)
-    };
+        });
 
-    let general_col = container(
-        column![
-            cosmic_toggle_row(
-                "Clean WDB on launch",
-                "Clears client cache before starting WoW.",
-                app.prefs.clean_wdb,
-                false,
-                p,
-                Message::ToggleCleanWdb,
-            ),
-            theme::subtle_rule(p),
-            cosmic_toggle_row(
-                "Minimize to tray",
-                "Hide launcher to tray when WoW starts.",
-                app.prefs.minimize_to_tray_on_play,
-                false,
-                p,
-                Message::ToggleMinimizeToTray,
-            ),
-            theme::subtle_rule(p),
-            cosmic_toggle_row(
-                "Share downloads (P2P)",
-                "Seed client files via BitTorrent.",
-                app.prefs.share_downloads,
-                false,
-                p,
-                Message::ToggleShareDownloads,
-            ),
-            theme::subtle_rule(p),
-            cosmic_toggle_row(
-                "BitTorrent download",
-                "Use P2P BitTorrent instead of HTTPS CDN.",
-                app.prefs.use_torrent_download,
-                false,
-                p,
-                Message::ToggleTorrentDownload,
-            ),
-            theme::subtle_rule(p),
-            cosmic_toggle_row(
-                "Exit launcher on play",
-                "Frees 100% RAM once WoW launches.",
-                app.prefs.exit_on_launch,
-                false,
-                p,
-                Message::ToggleExitOnLaunch,
-            ),
-            theme::subtle_rule(p),
-            cosmic_toggle_row(
-                "Software rendering",
-                "Use tiny-skia CPU (restart to apply).",
-                app.prefs.software_rendering,
-                false,
-                p,
-                Message::ToggleSoftwareRendering,
-            ),
-        ]
-        .spacing(0),
-    )
-    .style(theme::grouped_card_style(p))
-    .width(Length::FillPortion(1));
+    egui::Window::new("Settings")
+        .id(egui::Id::unique("settings_modal"))
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .fixed_size(egui::Vec2::new(620.0, 520.0))
+        .frame(p.panel_frame().inner_margin(egui::Margin::same(20)))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Settings")
+                        .font(p.display_font_id(tokens::FONT_MODAL_TITLE))
+                        .color(p.heading_color()),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ghost_icon_button(ui, icons::CLOSE, tokens::ICON_SM, p.text_secondary, p)
+                        .clicked()
+                    {
+                        app.emit(Message::ToggleSettings(false));
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            subtle_rule(ui, p);
+            ui.add_space(8.0);
 
-    let mut runner_items = column![].spacing(0);
+            ScrollArea::vertical()
+                .id_salt("settings_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let client_dir = app.prefs.client_dir.as_deref().unwrap_or("Not selected");
+                    row_label(ui, "Client Directory", client_dir, p, |ui| {
+                        if outlined_button(ui, "Open", p, app.prefs.client_dir.is_some()).clicked()
+                        {
+                            app.emit(Message::OpenClientFolder);
+                        }
+                        if outlined_button(ui, "Browse...", p, true).clicked() {
+                            app.emit(Message::PickClientDir);
+                        }
+                    });
+                    subtle_rule(ui, p);
 
-    #[cfg(target_os = "linux")]
-    {
-        runner_items = runner_items
-            .push(cosmic_toggle_row(
-                "Proton Wayland",
-                "Sets PROTON_ENABLE_WAYLAND=1.",
-                app.prefs.proton_wayland,
-                false,
-                p,
-                Message::ToggleProtonWayland,
-            ))
-            .push(theme::subtle_rule(p))
-            .push(cosmic_toggle_row(
-                "Proton WOW64",
-                "Sets PROTON_USE_WOW64=1.",
-                app.prefs.proton_wow64,
-                false,
-                p,
-                Message::ToggleProtonWow64,
-            ))
-            .push(theme::subtle_rule(p))
-            .push(
-                row![
-                    text("Runner / Proton")
-                        .size(13)
-                        .color(p.text_primary)
-                        .width(Length::Fill),
-                    pick_list(proton_names, selected_proton, Message::SelectProton)
-                        .placeholder("Auto-detect latest")
-                        .style(theme::cosmic_pick_list_style(p))
-                        .menu_style(theme::cosmic_menu_style(p))
-                        .text_size(12),
-                ]
-                .padding([11, 14])
-                .align_y(Alignment::Center),
-            )
-            .push(theme::subtle_rule(p));
-    }
+                    row_label(
+                        ui,
+                        "Server Realm",
+                        "Choose Live or Test server endpoint.",
+                        p,
+                        |ui| {
+                            p.segmented_bar_frame().show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    for (label, s) in
+                                        [("PTR", ServerKind::Ptr), ("Live", ServerKind::Live)]
+                                    {
+                                        if pill_tab_button(
+                                            ui,
+                                            label,
+                                            app.prefs.server == s,
+                                            p,
+                                            [10.0, 4.0],
+                                        ) {
+                                            app.emit(Message::SelectServer(s));
+                                        }
+                                    }
+                                });
+                            });
+                        },
+                    );
+                    subtle_rule(ui, p);
 
-    runner_items = runner_items.push(
-        column![
-            text("Launch Arguments").size(13).color(p.text_primary),
-            text_input("e.g. MANGOHUD=1, -opengl", &app.prefs.launch_args)
-                .style(theme::cosmic_input_style(p))
-                .on_input(Message::SetLaunchArgs)
-                .size(12),
-        ]
-        .spacing(6)
-        .padding([10, 14]),
-    );
+                    #[cfg(target_os = "linux")]
+                    {
+                        let selected = app.prefs.proton_path.as_deref().unwrap_or("Auto");
+                        row_label(
+                            ui,
+                            "Wine / Proton Runner",
+                            "Runner used to launch WoW.exe on Linux.",
+                            p,
+                            |ui| {
+                                egui::ComboBox::from_id_salt("proton_picker")
+                                    .selected_text(selected)
+                                    .show_ui(ui, |ui| {
+                                        for pv in &app.proton_versions {
+                                            if ui
+                                                .selectable_label(
+                                                    app.prefs.proton_path.as_deref()
+                                                        == Some(pv.name.as_str()),
+                                                    &pv.name,
+                                                )
+                                                .clicked()
+                                            {
+                                                app.emit(Message::SelectProton(pv.name.clone()));
+                                            }
+                                        }
+                                    });
+                            },
+                        );
+                        subtle_rule(ui, p);
 
-    let runner_col = container(runner_items)
-        .style(theme::grouped_card_style(p))
-        .width(Length::FillPortion(1));
+                        toggle_setting(
+                            ui,
+                            "Proton Wayland",
+                            "Enable native Wayland driver when supported.",
+                            app.prefs.proton_wayland,
+                            p,
+                            |v| app.emit(Message::ToggleProtonWayland(v)),
+                        );
+                        subtle_rule(ui, p);
 
-    let modal_card = container(
-        column![
-            row![
-                text("Settings")
-                    .font(p.display_font())
-                    .size(tokens::FONT_MODAL_TITLE)
-                    .color(p.heading_color()),
-                text(format!("v{}", crate::core::self_update::CURRENT_VERSION))
-                    .size(12)
-                    .color(p.text_muted),
-                space::horizontal(),
-                button(text("Update launcher").size(12))
-                    .style(theme::outlined_button_style(p))
-                    .padding([6, 12])
-                    .on_press_maybe((!app.busy).then_some(Message::CheckLauncherUpdate)),
-                circle_btn(icons::CLOSE, p, Message::ToggleSettings(false)),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            container({
-                let is_forever = app.prefs.client_branch == crate::config::ClientBranch::Forever116;
-                let loc_label = if is_forever {
-                    "Install Location (Forever 1.16)"
-                } else {
-                    "Install Location (1.12)"
-                };
-                let loc_path = if is_forever {
-                    app.prefs.forever_dir.as_deref()
-                } else {
-                    app.prefs.client_dir.as_deref()
-                };
-                row![
-                    column![
-                        text(loc_label).size(12).color(p.text_secondary),
-                        text(loc_path.unwrap_or("Not selected"))
-                            .size(13)
-                            .color(p.text_primary),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
-                    button(accent_text("Open folder", 12, p))
-                        .style(theme::ghost_button_style(p))
-                        .padding([6, 10])
-                        .on_press(Message::OpenClientFolder),
-                    button(text("Change").size(13))
-                        .style(theme::outlined_button_style(p))
-                        .padding([6, 12])
-                        .on_press(Message::PickClientDir),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center)
-                .padding([10, 14])
-            })
-            .style(theme::grouped_card_style(p)),
-            row![general_col, runner_col].spacing(14),
-            row![
-                button(text("Verify game files").size(13))
-                    .style(theme::outlined_button_style(p))
-                    .padding([8, 14])
-                    .on_press(Message::StartVerify),
-                button(text("Open log file").size(13))
-                    .style(theme::outlined_button_style(p))
-                    .padding([8, 14])
-                    .on_press(Message::OpenLogFile),
-                button(
-                    text(if app.desktop_entry_installed {
-                        "Remove shortcut"
-                    } else {
-                        "Install shortcut"
-                    })
-                    .size(13),
-                )
-                .style(theme::outlined_button_style(p))
-                .padding([8, 14])
-                .on_press(Message::ToggleDesktopEntry),
-                container(
-                    row![
-                        button(text("Live").size(12))
-                            .style(theme::segmented_tab_style(
-                                p,
-                                app.prefs.server == ServerKind::Live,
-                            ))
-                            .padding([6, 12])
-                            .on_press(Message::SelectServer(ServerKind::Live)),
-                        button(text("PTR").size(12))
-                            .style(theme::segmented_tab_style(
-                                p,
-                                app.prefs.server == ServerKind::Ptr,
-                            ))
-                            .padding([6, 12])
-                            .on_press(Message::SelectServer(ServerKind::Ptr)),
-                    ]
-                    .spacing(4)
-                    .padding(3)
-                )
-                .style(theme::segmented_bar_style(p)),
-                space::horizontal(),
-                button(text("Done").size(13))
-                    .style(theme::primary_pill_btn_style(p))
-                    .padding([8, 18])
-                    .on_press(Message::ToggleSettings(false)),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        ]
-        .spacing(12)
-        .padding(20),
-    )
-    .width(780)
-    .style(theme::surface_card_style(p));
+                        toggle_setting(
+                            ui,
+                            "Proton WoW64",
+                            "Use experimental 64-bit WoW64 mode.",
+                            app.prefs.proton_wow64,
+                            p,
+                            |v| app.emit(Message::ToggleProtonWow64(v)),
+                        );
+                        subtle_rule(ui, p);
+                    }
 
-    container(modal_card)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
-        .style(theme::modal_backdrop_style)
-        .into()
+                    toggle_setting(
+                        ui,
+                        "Clean WDB Cache",
+                        "Clear WDB folder before launching.",
+                        app.prefs.clean_wdb,
+                        p,
+                        |v| app.emit(Message::ToggleCleanWdb(v)),
+                    );
+                    subtle_rule(ui, p);
+
+                    toggle_setting(
+                        ui,
+                        "Minimize to Tray on Play",
+                        "Hide launcher to system tray while game runs.",
+                        app.prefs.minimize_to_tray_on_play,
+                        p,
+                        |v| app.emit(Message::ToggleMinimizeToTray(v)),
+                    );
+                    subtle_rule(ui, p);
+
+                    toggle_setting(
+                        ui,
+                        "Exit on Launch",
+                        "Close launcher immediately after starting WoW.",
+                        app.prefs.exit_on_launch,
+                        p,
+                        |v| app.emit(Message::ToggleExitOnLaunch(v)),
+                    );
+                    subtle_rule(ui, p);
+
+                    toggle_setting(
+                        ui,
+                        "BitTorrent Downloads",
+                        "Use P2P torrent download for client updates.",
+                        app.prefs.use_torrent_download,
+                        p,
+                        |v| app.emit(Message::ToggleTorrentDownload(v)),
+                    );
+                    subtle_rule(ui, p);
+
+                    toggle_setting(
+                        ui,
+                        "Share Downloads (Seeding)",
+                        "Seed client files to help other players.",
+                        app.prefs.share_downloads,
+                        p,
+                        |v| app.emit(Message::ToggleShareDownloads(v)),
+                    );
+                    subtle_rule(ui, p);
+
+                    toggle_setting(
+                        ui,
+                        "Software Rendering",
+                        "Legacy renderer flag (restarts required).",
+                        app.prefs.software_rendering,
+                        p,
+                        |v| app.emit(Message::ToggleSoftwareRendering(v)),
+                    );
+                    subtle_rule(ui, p);
+
+                    row_label(
+                        ui,
+                        "Launch Arguments",
+                        "Extra flags passed to WoW.exe.",
+                        p,
+                        |ui| {
+                            let mut args = app.prefs.launch_args.clone();
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut args)
+                                        .hint_text("-windowed")
+                                        .desired_width(180.0),
+                                )
+                                .changed()
+                            {
+                                app.emit(Message::SetLaunchArgs(args));
+                            }
+                        },
+                    );
+                    subtle_rule(ui, p);
+
+                    row_label(
+                        ui,
+                        "Desktop Shortcut",
+                        "Install or remove application launcher entry.",
+                        p,
+                        |ui| {
+                            let label = if app.desktop_entry_installed {
+                                "Remove Shortcut"
+                            } else {
+                                "Add Shortcut"
+                            };
+                            if outlined_button(ui, label, p, true).clicked() {
+                                app.emit(Message::ToggleDesktopEntry);
+                            }
+                        },
+                    );
+                    subtle_rule(ui, p);
+
+                    row_label(
+                        ui,
+                        "Updates & Diagnostics",
+                        "Check for launcher updates or open the log file.",
+                        p,
+                        |ui| {
+                            if outlined_button(ui, "Open Log", p, true).clicked() {
+                                app.emit(Message::OpenLogFile);
+                            }
+                            if outlined_button(ui, "Check Update", p, !app.busy).clicked() {
+                                app.emit(Message::CheckLauncherUpdate);
+                            }
+                        },
+                    );
+                });
+        });
+}
+
+fn row_label(
+    ui: &mut egui::Ui,
+    title: &str,
+    desc: &str,
+    p: Palette,
+    control: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(4, 10))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width(300.0);
+                    ui.label(RichText::new(title).size(13.0).color(p.text_primary));
+                    ui.label(RichText::new(desc).size(12.0).color(p.text_secondary));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), control);
+            });
+        });
+}
+
+fn toggle_setting(
+    ui: &mut egui::Ui,
+    title: &str,
+    desc: &str,
+    value: bool,
+    p: Palette,
+    on_toggle: impl FnOnce(bool),
+) {
+    let mut val = value;
+    row_label(ui, title, desc, p, |ui| {
+        if toggle_switch(ui, &mut val, p).changed() {
+            on_toggle(val);
+        }
+    });
 }

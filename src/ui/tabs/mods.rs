@@ -1,143 +1,214 @@
 mod hd_packs;
 
-use iced::widget::{button, column, container, row, scrollable, space, text, text_input, toggler};
-use iced::{Alignment, Element, Length};
+use egui::{Align, Layout, RichText, ScrollArea, Ui, Vec2};
 
 use crate::config::SERVER;
 use crate::ui::app::{Message, ModsTab, OctoApp};
-use crate::ui::theme::{self, Palette, icons, tabler_icon};
+use crate::ui::theme::{Palette, icons};
 use crate::ui::tokens;
-use crate::ui::widgets::{accent_text, sub_tab_title, sub_tabs_bar};
+use crate::ui::widgets::{
+    accent_label, ghost_button, ghost_icon_button, icon_text, outlined_button, primary_cta_button,
+    sub_tabs_bar, subtle_rule, toggle_switch,
+};
 
-pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
-    let mut top_bar = row![
-        sub_tabs_bar(
-            vec![
-                sub_tab_title(
-                    "Mods",
-                    app.mods_tab == ModsTab::Mods,
-                    p,
-                    Message::SetModsTab(ModsTab::Mods),
-                ),
-                sub_tab_title(
-                    "HD Mods",
-                    app.mods_tab == ModsTab::HdPacks,
-                    p,
-                    Message::SetModsTab(ModsTab::HdPacks),
-                ),
-                sub_tab_title(
-                    "Tweaks",
-                    app.mods_tab == ModsTab::Tweaks,
-                    p,
-                    Message::SetModsTab(ModsTab::Tweaks),
-                ),
-            ],
-            p,
-        ),
-        space::horizontal(),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+pub fn ui(app: &mut OctoApp, ui: &mut Ui, p: Palette) {
+    let size = ui.available_size();
+    ui.allocate_ui(size, |ui| {
+        p.panel_frame().show(ui, |ui| {
+            ui.set_min_size(size - Vec2::splat(2.0));
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(20, 12))
+                .show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .id_salt("mods_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            // Top bar
+                            ui.horizontal(|ui| {
+                                if let Some(idx) = sub_tabs_bar(
+                                    ui,
+                                    &[
+                                        ("Mods", app.mods_tab == ModsTab::Mods),
+                                        ("HD Mods", app.mods_tab == ModsTab::HdPacks),
+                                        ("Tweaks", app.mods_tab == ModsTab::Tweaks),
+                                    ],
+                                    p,
+                                ) {
+                                    let tab = match idx {
+                                        0 => ModsTab::Mods,
+                                        1 => ModsTab::HdPacks,
+                                        _ => ModsTab::Tweaks,
+                                    };
+                                    app.emit(Message::SetModsTab(tab));
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    match app.mods_tab {
+                                        ModsTab::HdPacks => {
+                                            if ghost_button(ui, "README", p.accent_fg, p).clicked()
+                                            {
+                                                app.emit(Message::OpenUrl(
+                                                    SERVER.endpoints.hd_readme_url.clone(),
+                                                ));
+                                            }
+                                            if ghost_button(ui, "Files", p.text_secondary, p)
+                                                .clicked()
+                                            {
+                                                app.emit(Message::OpenUrl(
+                                                    SERVER.endpoints.hd_index_url.clone(),
+                                                ));
+                                            }
+                                            if ghost_icon_button(
+                                                ui,
+                                                icons::REFRESH,
+                                                tokens::ICON_SM,
+                                                p.text_secondary,
+                                                p,
+                                            )
+                                            .clicked()
+                                            {
+                                                app.emit(Message::ReloadCatalogs);
+                                            }
+                                            if ghost_button(ui, "Catalogs", p.text_secondary, p)
+                                                .clicked()
+                                            {
+                                                app.emit(Message::OpenCatalogsDir);
+                                            }
+                                            if outlined_button(ui, "Add DLL...", p, true).clicked()
+                                            {
+                                                app.emit(Message::PickCustomDll);
+                                            }
+                                            if outlined_button(ui, "Configure Packs", p, true)
+                                                .clicked()
+                                            {
+                                                app.emit(Message::ToggleHdPackConfig(true));
+                                            }
+                                        }
+                                        ModsTab::Mods => {
+                                            if ghost_icon_button(
+                                                ui,
+                                                icons::REFRESH,
+                                                tokens::ICON_SM,
+                                                p.text_secondary,
+                                                p,
+                                            )
+                                            .clicked()
+                                            {
+                                                app.emit(Message::ReloadCatalogs);
+                                            }
+                                            if ghost_button(ui, "Catalogs", p.text_secondary, p)
+                                                .clicked()
+                                            {
+                                                app.emit(Message::OpenCatalogsDir);
+                                            }
+                                            if outlined_button(ui, "Add DLL...", p, true).clicked()
+                                            {
+                                                app.emit(Message::PickCustomDll);
+                                            }
+                                            let add_resp = ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 4.0;
+                                                accent_label(
+                                                    ui,
+                                                    "Add custom mod",
+                                                    tokens::FONT_CAPTION,
+                                                    p,
+                                                );
+                                                ui.label(icon_text(
+                                                    icons::ADD,
+                                                    tokens::ICON_XS,
+                                                    p.accent_fg,
+                                                ));
+                                            });
+                                            if add_resp
+                                                .response
+                                                .interact(egui::Sense::click())
+                                                .clicked()
+                                            {
+                                                app.emit(Message::ToggleCustomModForm);
+                                            }
+                                        }
+                                        ModsTab::Tweaks => {}
+                                    }
+                                });
+                            });
 
-    if app.mods_tab == ModsTab::HdPacks {
-        top_bar = top_bar
-            .push(
-                button(text("Configure Packs").size(12))
-                    .style(theme::outlined_button_style(p))
-                    .padding([5, 12])
-                    .on_press(Message::ToggleHdPackConfig(true)),
-            )
-            .push(
-                button(
-                    row![
-                        tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_XS).color(p.text_secondary),
-                        text("Catalogs").size(12).color(p.text_secondary),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                )
-                .style(theme::ghost_button_style(p))
-                .padding([4, 8])
-                .on_press(Message::OpenCatalogsDir),
-            )
-            .push(
-                button(tabler_icon(icons::REFRESH, tokens::ICON_SM).color(p.text_secondary))
-                    .style(theme::ghost_button_style(p))
-                    .padding([4, 8])
-                    .on_press(Message::ReloadCatalogs),
-            )
-            .push(
-                button(
-                    row![
-                        text("Files").size(12).color(p.text_secondary),
-                        tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_XS).color(p.text_secondary),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                )
-                .style(theme::ghost_button_style(p))
-                .padding([4, 8])
-                .on_press(Message::OpenUrl(SERVER.endpoints.hd_index_url.clone())),
-            )
-            .push(
-                button(
-                    row![
-                        text("README").size(12).color(p.accent_fg),
-                        tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_XS).color(p.accent_fg),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                )
-                .style(theme::ghost_button_style(p))
-                .padding([4, 8])
-                .on_press(Message::OpenUrl(SERVER.endpoints.hd_readme_url.clone())),
-            );
-    } else if app.mods_tab == ModsTab::Mods {
-        top_bar = top_bar
-            .push(
-                button(
-                    row![
-                        tabler_icon(icons::ADD, tokens::ICON_XS).color(p.accent_fg),
-                        accent_text("Add custom mod", 12, p),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                )
-                .style(theme::ghost_button_style(p))
-                .padding([4, 8])
-                .on_press(Message::ToggleCustomModForm),
-            )
-            .push(
-                button(
-                    row![
-                        tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_XS).color(p.text_secondary),
-                        text("Catalogs").size(12).color(p.text_secondary),
-                    ]
-                    .spacing(4)
-                    .align_y(Alignment::Center),
-                )
-                .style(theme::ghost_button_style(p))
-                .padding([4, 8])
-                .on_press(Message::OpenCatalogsDir),
-            )
-            .push(
-                button(tabler_icon(icons::REFRESH, tokens::ICON_SM).color(p.text_secondary))
-                    .style(theme::ghost_button_style(p))
-                    .padding([4, 8])
-                    .on_press(Message::ReloadCatalogs),
-            );
+                            ui.add_space(tokens::SPACE_MD);
+
+                            match app.mods_tab {
+                                ModsTab::HdPacks => hd_packs::ui(app, ui, p),
+                                ModsTab::Tweaks => super::tweaks::ui(app, ui, p),
+                                ModsTab::Mods => mods_list(app, ui, p),
+                            }
+                        });
+                });
+        });
+    });
+}
+
+fn mods_list(app: &mut OctoApp, ui: &mut Ui, p: Palette) {
+    if app.show_custom_mod {
+        subtle_rule(ui, p);
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(0, 10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let mut name = app.custom_mod_name.clone();
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut name)
+                                .hint_text("Mod name")
+                                .desired_width(140.0),
+                        )
+                        .changed()
+                    {
+                        app.emit(Message::SetCustomModName(name));
+                    }
+                    let mut dll = app.custom_mod_dll.clone();
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut dll)
+                                .hint_text("mod.dll")
+                                .desired_width(140.0),
+                        )
+                        .changed()
+                    {
+                        app.emit(Message::SetCustomModDll(dll));
+                    }
+                    let mut url = app.custom_mod_url.clone();
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut url)
+                                .hint_text("Direct DLL URL (https://...)")
+                                .desired_width((ui.available_width() - 120.0).max(120.0)),
+                        )
+                        .changed()
+                    {
+                        app.emit(Message::SetCustomModUrl(url));
+                    }
+                    if primary_cta_button(ui, "Save", p, true).clicked() {
+                        app.emit(Message::SubmitCustomMod);
+                    }
+                });
+            });
+        ui.add_space(tokens::SPACE_SM);
     }
 
-    match app.mods_tab {
-        ModsTab::HdPacks => return hd_packs::view(app, p, top_bar.into()),
-        ModsTab::Tweaks => return super::tweaks::view(app, p, top_bar.into()),
-        ModsTab::Mods => {}
-    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(icon_text(icons::WARNING, tokens::ICON_SM, p.text_secondary));
+        ui.label(
+            RichText::new("Enabling custom mods may cause instability depending on your system.")
+                .size(tokens::FONT_CAPTION)
+                .color(p.text_secondary),
+        );
+    });
+    ui.add_space(tokens::SPACE_SM);
 
-    let mut mod_rows = column![].spacing(0);
-    for (idx, m) in app.mods_catalog.iter().enumerate() {
+    let catalog = app.mods_catalog.clone();
+    subtle_rule(ui, p);
+    for (idx, m) in catalog.iter().enumerate() {
         if idx > 0 {
-            mod_rows = mod_rows.push(theme::subtle_rule(p));
+            subtle_rule(ui, p);
         }
         let enabled = if m.id == "octoLoader" {
             app.prefs
@@ -156,151 +227,79 @@ pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
         let display_version = app
             .mod_releases
             .get(&m.id)
-            .map_or(m.version.as_str(), |(v, _)| v.as_str())
-            .to_string();
-        let mut title_row = row![
-            if enabled {
-                accent_text(m.name.clone(), tokens::FONT_HEADING, p)
-            } else {
-                text(m.name.clone())
-                    .size(tokens::FONT_HEADING)
-                    .color(p.text_primary)
-                    .into()
-            },
-            text(display_version)
-                .font(p.mono_font())
+            .map_or(m.version.as_str(), |(v, _)| v.as_str());
+        let mut val = enabled;
+
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 11))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 90.0).max(160.0));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if enabled {
+                                accent_label(ui, &m.name, tokens::FONT_HEADING, p);
+                            } else {
+                                ui.label(
+                                    RichText::new(&m.name)
+                                        .size(tokens::FONT_HEADING)
+                                        .color(p.text_primary),
+                                );
+                            }
+                            ui.label(
+                                RichText::new(display_version)
+                                    .font(p.mono_font_id(tokens::FONT_CAPTION))
+                                    .color(p.text_muted),
+                            );
+                            if m.recommended {
+                                ui.label(icon_text(icons::STAR, tokens::ICON_XS, p.accent_fg));
+                            }
+                            if m.is_custom {
+                                ui.label(
+                                    RichText::new("Custom")
+                                        .size(tokens::FONT_CAPTION)
+                                        .color(p.accent_fg),
+                                );
+                            }
+                        });
+                        ui.label(
+                            RichText::new(&m.description)
+                                .size(tokens::FONT_CAPTION)
+                                .color(p.text_secondary),
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if toggle_switch(ui, &mut val, p).changed() {
+                            app.emit(Message::ToggleMod(m.id.clone(), val));
+                        }
+                        if !m.repo_url.is_empty()
+                            && ghost_icon_button(
+                                ui,
+                                icons::LINK_EXTERNAL,
+                                tokens::ICON_SM,
+                                p.text_secondary,
+                                p,
+                            )
+                            .clicked()
+                        {
+                            app.emit(Message::OpenUrl(m.repo_url.clone()));
+                        }
+                    });
+                });
+            });
+    }
+    subtle_rule(ui, p);
+
+    ui.add_space(tokens::SPACE_SM);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(icon_text(icons::STAR, tokens::ICON_XS, p.accent_fg));
+        ui.label(
+            RichText::new("Recommended")
                 .size(tokens::FONT_CAPTION)
                 .color(p.text_muted),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center);
-        if m.recommended {
-            title_row =
-                title_row.push(tabler_icon(icons::STAR, tokens::ICON_XS).color(p.accent_fg));
-        }
-        if m.is_custom {
-            title_row =
-                title_row.push(text("Custom").size(tokens::FONT_CAPTION).color(p.accent_fg));
-        }
-
-        let mod_id = m.id.clone();
-        let mut row_el = row![
-            column![
-                title_row,
-                text(m.description.clone())
-                    .size(tokens::FONT_CAPTION)
-                    .color(p.text_secondary),
-            ]
-            .spacing(3)
-            .width(Length::Fill),
-        ]
-        .spacing(tokens::SPACE_MD)
-        .padding(tokens::PAD_CARD)
-        .align_y(Alignment::Center);
-
-        if !m.repo_url.is_empty() {
-            row_el = row_el.push(
-                button(tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_MD).color(p.text_secondary))
-                    .style(theme::ghost_button_style(p))
-                    .padding(tokens::PAD_ICON_BTN)
-                    .on_press(Message::OpenUrl(m.repo_url.clone())),
-            );
-        }
-        row_el = row_el.push(
-            toggler(enabled)
-                .style(theme::cosmic_toggler_style(p))
-                .on_toggle(move |v| Message::ToggleMod(mod_id.clone(), v)),
         );
-        mod_rows = mod_rows.push(row_el);
-    }
-
-    let dll_group = container(
-        column![
-            row![
-                text("Custom DLL Mods")
-                    .size(tokens::FONT_HEADING)
-                    .color(p.text_primary),
-                space::horizontal(),
-                button(text("Add DLL").size(tokens::FONT_BODY))
-                    .style(theme::outlined_button_style(p))
-                    .padding(tokens::PAD_BTN)
-                    .on_press(Message::PickCustomDll),
-            ]
-            .align_y(Alignment::Center),
-            if app.custom_dlls.is_empty() {
-                text("Drop a .dll into your game folder or add one above.")
-                    .size(tokens::FONT_CAPTION)
-                    .color(p.text_muted)
-            } else {
-                text(app.custom_dlls.join(", "))
-                    .size(tokens::FONT_BODY)
-                    .color(p.text_secondary)
-            },
-        ]
-        .spacing(tokens::SPACE_SM)
-        .padding(tokens::PAD_CARD),
-    )
-    .style(theme::grouped_card_style(p));
-
-    let custom_mod_form: Element<'_, Message> = if app.show_custom_mod {
-        container(
-            row![
-                text_input("Mod name", &app.custom_mod_name)
-                    .style(theme::cosmic_input_style(p))
-                    .on_input(Message::SetCustomModName)
-                    .width(150)
-                    .size(13),
-                text_input("DLL (e.g. MyMod.dll)", &app.custom_mod_dll)
-                    .style(theme::cosmic_input_style(p))
-                    .on_input(Message::SetCustomModDll)
-                    .width(170)
-                    .size(13),
-                text_input("Direct DLL URL (https://...)", &app.custom_mod_url)
-                    .style(theme::cosmic_input_style(p))
-                    .on_input(Message::SetCustomModUrl)
-                    .width(Length::Fill)
-                    .size(13),
-                button(text("Save").size(13))
-                    .style(theme::primary_pill_btn_style(p))
-                    .padding([8, 16])
-                    .on_press(Message::SubmitCustomMod),
-            ]
-            .spacing(8)
-            .padding(tokens::PAD_CARD)
-            .align_y(Alignment::Center),
-        )
-        .style(theme::grouped_card_style(p))
-        .into()
-    } else {
-        column![].into()
-    };
-
-    let content = column![
-        top_bar,
-        custom_mod_form,
-        row![
-            tabler_icon(icons::WARNING, 14).color(p.text_secondary),
-            text("Enabling custom mods may cause instability depending on your system.")
-                .size(12)
-                .color(p.text_secondary),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        container(mod_rows).style(theme::grouped_card_style(p)),
-        dll_group,
-        row![
-            tabler_icon(icons::STAR, tokens::ICON_XS).color(p.accent_fg),
-            text("Recommended").size(12).color(p.text_muted),
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(12)
-    .padding([16, 20]);
-
-    container(scrollable(content).height(Length::Fill))
-        .style(theme::surface_card_style(p))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    });
 }
