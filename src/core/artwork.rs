@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use serde::{Deserialize, Serialize};
 
@@ -125,7 +125,7 @@ pub fn cached_thumb_path(id: &str) -> Option<PathBuf> {
 fn http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent("node-fetch/1.0 (+https://github.com/bitinn/node-fetch)")
-        .timeout(std::time::Duration::from_secs(15))
+        .connect_timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))
 }
@@ -149,55 +149,23 @@ async fn download_to_cache<F: FnMut(u8)>(
         return Ok((id.to_string(), existing));
     }
 
-    if let Ok(meta) = std::fs::metadata(&path)
-        && meta.is_file()
-        && meta.len() > 0
-    {
-        on_progress(100);
-        return Ok((id.to_string(), path));
-    }
-
-    tokio::fs::create_dir_all(&dir)
-        .await
-        .with_context(|| format!("Failed to create {}", dir.display()))
-        .map_err(|e| e.to_string())?;
-
-    let mut resp = http_client()?
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Failed to download artwork {id}: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("Artwork HTTP error for {id}: {e}"))?;
-
-    let total = resp.content_length().unwrap_or(0);
-    let mut downloaded: u64 = 0;
+    let client = http_client()?;
     let mut last_pct: u8 = 0;
-    let mut buf = Vec::with_capacity(total.min(8 * 1024 * 1024) as usize);
-
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("Failed reading artwork {id}: {e}"))?
-    {
-        downloaded += chunk.len() as u64;
-        buf.extend_from_slice(&chunk);
-        if let Some(raw_pct) = (downloaded * 100).checked_div(total) {
-            let pct = raw_pct.min(100) as u8;
+    crate::core::transfer::download_to_file(
+        &client,
+        url,
+        &path,
+        crate::core::transfer::DownloadOptions::default(),
+        |p| {
+            let pct = (p.fraction * 100.0).round().clamp(0.0, 100.0) as u8;
             if pct != last_pct {
                 last_pct = pct;
                 on_progress(pct);
             }
-        }
-    }
-
-    let tmp = path.with_extension("tmp");
-    tokio::fs::write(&tmp, &buf)
-        .await
-        .map_err(|e| format!("Failed writing {}: {e}", tmp.display()))?;
-    tokio::fs::rename(&tmp, &path)
-        .await
-        .map_err(|e| format!("Failed saving {}: {e}", path.display()))?;
+        },
+    )
+    .await
+    .map_err(|e| format!("Failed to download artwork {id}: {e}"))?;
 
     let final_path = if is_thumb {
         let p = path.clone();
@@ -351,6 +319,7 @@ pub async fn download_all_thumbs<F: FnMut(usize, usize)>(
     items: Vec<(String, String, String)>,
     mut on_progress: F,
 ) -> Result<usize, String> {
+    use futures::StreamExt;
     let missing: Vec<(String, String, String)> = items
         .into_iter()
         .filter(|(id, _, _)| cached_thumb_path(id).is_none() || cached_artwork_path(id).is_none())
@@ -360,24 +329,33 @@ pub async fn download_all_thumbs<F: FnMut(usize, usize)>(
         return Ok(0);
     }
     on_progress(0, total);
+    let mut done = 0usize;
     let mut downloaded = 0usize;
-    for (idx, (id, full_url, thumb_url)) in missing.into_iter().enumerate() {
-        let full_ok = if cached_artwork_path(&id).is_some() {
-            true
-        } else {
-            ensure_artwork_with_progress(id.clone(), full_url, thumb_url.clone(), |_| {})
-                .await
-                .is_ok()
-        };
-        let thumb_ok = if cached_thumb_path(&id).is_some() {
-            true
-        } else {
-            ensure_artwork_file(id, thumb_url, true).await.is_ok()
-        };
-        if full_ok && thumb_ok {
+    let mut stream = futures::stream::iter(missing.into_iter().map(
+        |(id, full_url, thumb_url)| async move {
+            let full_ok = if cached_artwork_path(&id).is_some() {
+                true
+            } else {
+                ensure_artwork_with_progress(id.clone(), full_url, thumb_url.clone(), |_| {})
+                    .await
+                    .is_ok()
+            };
+            let thumb_ok = if cached_thumb_path(&id).is_some() {
+                true
+            } else {
+                ensure_artwork_file(id, thumb_url, true).await.is_ok()
+            };
+            full_ok && thumb_ok
+        },
+    ))
+    .buffer_unordered(4);
+
+    while let Some(ok) = stream.next().await {
+        done += 1;
+        if ok {
             downloaded += 1;
         }
-        on_progress(idx + 1, total);
+        on_progress(done, total);
     }
     Ok(downloaded)
 }

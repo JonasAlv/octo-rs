@@ -1,16 +1,15 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
 
 use crate::config::{SERVER, resolve_path_ci};
+use crate::core::transfer::{self, DownloadOptions, HashAlgo, HashSpec};
 
 const HD_CACHE_TTL_SECS: u64 = 6 * 3600;
 
@@ -267,21 +266,6 @@ pub fn is_file_on_disk(client_dir: &Path, install_as: &str) -> bool {
     is_file_active(client_dir, install_as) || is_file_parked(client_dir, install_as)
 }
 
-fn file_sha256(path: &Path) -> Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hex::encode(hasher.finalize()))
-}
-
 struct FileSyncCtx<'a> {
     client_dir: &'a Path,
     data_dir: &'a Path,
@@ -322,9 +306,6 @@ where
         cache,
     } = *ctx;
     let (file_url, expected_sha256) = resolve_file_source(cache, file_def);
-    if cancel.load(Ordering::Relaxed) {
-        bail!("HD pack install cancelled");
-    }
     let dest = data_dir.join(&file_def.install_as);
     let disabled_name = format!("{}.disabled", file_def.install_as);
     let parked = resolve_path_ci(client_dir, &["Data", &disabled_name]);
@@ -336,102 +317,36 @@ where
     }
 
     let current = resolve_path_ci(client_dir, &["Data", &file_def.install_as]);
-    if current.is_file() && !expected_sha256.is_empty() {
-        let check_path = current.clone();
-        let expected = expected_sha256.to_string();
-        let hash_ok = tokio::task::spawn_blocking(move || file_sha256(&check_path))
-            .await?
-            .is_ok_and(|h| h.eq_ignore_ascii_case(&expected));
-        if hash_ok {
-            on_file_progress(1.0);
-            return Ok(());
-        }
+    let hash = (!expected_sha256.is_empty()).then_some(HashSpec {
+        algo: HashAlgo::Sha256,
+        expected_hex: expected_sha256,
+    });
+    if current.is_file()
+        && let Some(spec) = hash
+        && transfer::verify_file_hash(&current, spec)
+            .await
+            .unwrap_or(false)
+    {
+        on_file_progress(1.0);
+        return Ok(());
     }
 
-    let tmp = PathBuf::from(format!("{}.part", dest.display()));
-    let existing_part = tokio::fs::metadata(&tmp)
-        .await
-        .ok()
-        .filter(|m| m.is_file() && m.len() > 0)
-        .map(|m| m.len())
-        .unwrap_or(0);
-
-    let mut req = client.get(file_url);
-    if existing_part > 0 {
-        req = req.header(reqwest::header::RANGE, format!("bytes={existing_part}-"));
-    }
-    let resp = req
-        .send()
-        .await
-        .with_context(|| format!("Failed downloading {}", file_def.install_as))?
-        .error_for_status()
-        .with_context(|| format!("HTTP error downloading {}", file_def.install_as))?;
-
-    let resuming = existing_part > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-    let total_bytes = resp
-        .content_length()
-        .map(|len| if resuming { existing_part + len } else { len })
-        .unwrap_or(0);
-    let mut downloaded = if resuming { existing_part } else { 0 };
-
-    let raw_file = if resuming {
-        tokio::fs::OpenOptions::new()
-            .append(true)
-            .open(&tmp)
-            .await?
-    } else {
-        tokio::fs::File::create(&tmp).await?
-    };
-    let mut out = tokio::io::BufWriter::with_capacity(256 * 1024, raw_file);
-    let mut inline_hasher = (!resuming).then(Sha256::new);
-
-    let mut stream = resp.bytes_stream();
-    let mut last_tick = Instant::now();
-    while let Some(chunk) = stream.next().await {
-        if cancel.load(Ordering::Relaxed) {
-            drop(out);
-            bail!("HD pack install cancelled");
-        }
-        let bytes = chunk?;
-        if let Some(ref mut hasher) = inline_hasher {
-            hasher.update(&bytes);
-        }
-        out.write_all(&bytes).await?;
-        downloaded += bytes.len() as u64;
-
-        if last_tick.elapsed() >= Duration::from_millis(150) {
-            last_tick = Instant::now();
-            let file_frac = if total_bytes > 0 {
-                (downloaded as f32 / total_bytes as f32).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            on_file_progress(file_frac);
-        }
-    }
-    out.flush().await?;
-    drop(out);
-
-    let actual_hash = if let Some(hasher) = inline_hasher {
-        hex::encode(hasher.finalize())
-    } else {
-        let verify_tmp = tmp.clone();
-        tokio::task::spawn_blocking(move || file_sha256(&verify_tmp)).await??
-    };
-    if !actual_hash.eq_ignore_ascii_case(expected_sha256) {
-        let _ = tokio::fs::remove_file(&tmp).await;
-        bail!(
-            "SHA-256 mismatch for {} (expected {}, got {actual_hash})",
-            file_def.install_as,
-            expected_sha256
-        );
-    }
-
+    transfer::download_to_file(
+        client,
+        file_url,
+        &dest,
+        DownloadOptions {
+            hash,
+            expected_size: None,
+            skip_existing: false,
+            cancel: Some(cancel),
+        },
+        |p| on_file_progress(p.fraction),
+    )
+    .await?;
     if current.is_file() && current != dest {
         let _ = tokio::fs::remove_file(&current).await;
     }
-    tokio::fs::rename(&tmp, &dest).await?;
-    on_file_progress(1.0);
     Ok(())
 }
 
@@ -462,11 +377,15 @@ async fn prepare_patch_t_for_pack(
             .map(|f| resolve_file_source(cache, f).1)
             .unwrap_or("");
         if active_t.is_file() && !ultra_sha.is_empty() {
-            let check_path = active_t.clone();
-            let expected = ultra_sha.to_string();
-            let is_already_ultra = tokio::task::spawn_blocking(move || file_sha256(&check_path))
-                .await?
-                .is_ok_and(|h| h.eq_ignore_ascii_case(&expected));
+            let is_already_ultra = transfer::verify_file_hash(
+                &active_t,
+                HashSpec {
+                    algo: HashAlgo::Sha256,
+                    expected_hex: ultra_sha,
+                },
+            )
+            .await
+            .unwrap_or(false);
             if !is_already_ultra {
                 let backup = data_dir.join(PATCH_T_STANDARD_BACKUP);
                 let _ = tokio::fs::rename(&active_t, &backup).await;
@@ -754,7 +673,8 @@ pub fn delete_pack(client_dir: &Path, pack: &HdPackDef) -> Result<()> {
                 .map(|f| resolve_file_source(&cache, f).1)
                 .unwrap_or("");
             if !ultra_sha.is_empty()
-                && file_sha256(&active_t).is_ok_and(|h| h.eq_ignore_ascii_case(ultra_sha))
+                && transfer::file_hash(&active_t, HashAlgo::Sha256)
+                    .is_ok_and(|h| h.eq_ignore_ascii_case(ultra_sha))
             {
                 std::fs::remove_file(&active_t)?;
             }

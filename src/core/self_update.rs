@@ -1,13 +1,12 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
-use futures::StreamExt;
+use anyhow::{Context, Result};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+
+use crate::core::transfer::{self, DownloadOptions, HashAlgo, HashSpec};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -74,21 +73,6 @@ pub fn cleanup_old_binary() {
     }
 }
 
-fn file_sha256(path: &Path) -> Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hex::encode(hasher.finalize()))
-}
-
 fn pick_platform_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     let arch = std::env::consts::ARCH.to_ascii_lowercase();
     let target_ext = if cfg!(target_os = "windows") {
@@ -148,7 +132,7 @@ where
     let bin_path = current_binary_path()?;
     let local_sha256 = tokio::task::spawn_blocking({
         let p = bin_path.clone();
-        move || file_sha256(&p)
+        move || transfer::file_hash(&p, HashAlgo::Sha256)
     })
     .await??;
 
@@ -191,46 +175,22 @@ where
     new_os.push(".new");
     let new_path = PathBuf::from(new_os);
 
-    let resp = client
-        .get(&asset.browser_download_url)
-        .send()
-        .await
-        .with_context(|| format!("Failed downloading {}", asset.name))?
-        .error_for_status()
-        .with_context(|| format!("HTTP error downloading {}", asset.name))?;
-
-    let total_bytes = resp.content_length().unwrap_or(0);
-    let mut downloaded: u64 = 0;
-    let mut out = tokio::fs::File::create(&new_path)
-        .await
-        .with_context(|| format!("Failed creating {}", new_path.display()))?;
-
-    let mut stream = resp.bytes_stream();
-    let mut last_tick = Instant::now();
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk?;
-        out.write_all(&bytes).await?;
-        downloaded += bytes.len() as u64;
-        if total_bytes > 0 && last_tick.elapsed() >= Duration::from_millis(100) {
-            last_tick = Instant::now();
-            on_progress((downloaded as f32 / total_bytes as f32).clamp(0.0, 1.0));
-        }
-    }
-    out.flush().await?;
-    drop(out);
-    on_progress(1.0);
-
-    if let Some(ref expected) = remote_sha256 {
-        let verify_path = new_path.clone();
-        let actual = tokio::task::spawn_blocking(move || file_sha256(&verify_path)).await??;
-        if !actual.eq_ignore_ascii_case(expected) {
-            let _ = tokio::fs::remove_file(&new_path).await;
-            bail!(
-                "Update SHA-256 mismatch for {} (expected {expected}, got {actual})",
-                asset.name
-            );
-        }
-    }
+    transfer::download_to_file(
+        &client,
+        &asset.browser_download_url,
+        &new_path,
+        DownloadOptions {
+            hash: remote_sha256.as_deref().map(|hex| HashSpec {
+                algo: HashAlgo::Sha256,
+                expected_hex: hex,
+            }),
+            expected_size: None,
+            skip_existing: false,
+            cancel: None,
+        },
+        |p| on_progress(p.fraction),
+    )
+    .await?;
 
     #[cfg(unix)]
     {

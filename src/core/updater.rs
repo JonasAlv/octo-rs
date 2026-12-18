@@ -4,13 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use futures::StreamExt;
 use serde::Deserialize;
-use sha1::{Digest, Sha1};
-use tokio::io::AsyncWriteExt;
 
 use crate::config::SERVER;
 use crate::core::torrent;
+use crate::core::transfer::{self, DownloadOptions, HashAlgo, HashSpec};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
@@ -113,21 +111,6 @@ fn flatten_manifest(
             }
         }
     }
-}
-
-fn file_sha1(path: &Path) -> Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha1::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hex::encode(hasher.finalize()))
 }
 
 fn format_speed(bytes_per_sec: f64) -> String {
@@ -245,11 +228,15 @@ where
             .await
             .is_ok_and(|meta| meta.is_file() && meta.len() == entry.size);
         let needs_download = if size_matches {
-            let full_check = full.clone();
-            let hash_res = tokio::task::spawn_blocking(move || file_sha1(&full_check)).await?;
-            !hash_res
-                .map(|h| h.eq_ignore_ascii_case(&entry.hash))
-                .unwrap_or(false)
+            !transfer::verify_file_hash(
+                &full,
+                HashSpec {
+                    algo: HashAlgo::Sha1,
+                    expected_hex: &entry.hash,
+                },
+            )
+            .await
+            .unwrap_or(false)
         } else {
             true
         };
@@ -276,81 +263,42 @@ where
             SERVER.endpoints.base_url
         );
         let dest = client_dir.join(&entry.rel_path);
-        if let Some(parent) = dest.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
+        transfer::download_to_file(
+            &client,
+            &url,
+            &dest,
+            DownloadOptions {
+                hash: Some(HashSpec {
+                    algo: HashAlgo::Sha1,
+                    expected_hex: &entry.hash,
+                }),
+                expected_size: Some(entry.size),
+                skip_existing: false,
+                cancel: Some(&cancel),
+            },
+            |p| {
+                bytes_done += p.delta_bytes;
+                window_bytes += p.delta_bytes;
 
-        let tmp = dest.with_extension("part");
-        let existing_part = tokio::fs::metadata(&tmp)
-            .await
-            .ok()
-            .filter(|m| m.is_file() && m.len() > 0 && m.len() < entry.size)
-            .map(|m| m.len())
-            .unwrap_or(0);
+                let elapsed = last_tick.elapsed();
+                if elapsed >= Duration::from_millis(250) {
+                    let bps = window_bytes as f64 / elapsed.as_secs_f64();
+                    current_speed = Some(format_speed(bps));
+                    last_tick = Instant::now();
+                    window_bytes = 0;
+                }
 
-        let mut req = client.get(&url);
-        if existing_part > 0 {
-            req = req.header(reqwest::header::RANGE, format!("bytes={existing_part}-"));
-        }
-        let resp = req.send().await?.error_for_status()?;
-        let resuming = existing_part > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
-
-        let mut file = if resuming {
-            bytes_done += existing_part;
-            tokio::fs::OpenOptions::new()
-                .append(true)
-                .open(&tmp)
-                .await?
-        } else {
-            tokio::fs::File::create(&tmp).await?
-        };
-
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            if cancel.load(Ordering::Relaxed) {
-                drop(file);
-                bail!("Update cancelled");
-            }
-            let bytes = chunk?;
-            file.write_all(&bytes).await?;
-            let n = bytes.len() as u64;
-            bytes_done += n;
-            window_bytes += n;
-
-            let elapsed = last_tick.elapsed();
-            if elapsed >= Duration::from_millis(250) {
-                let bps = window_bytes as f64 / elapsed.as_secs_f64();
-                current_speed = Some(format_speed(bps));
-                last_tick = Instant::now();
-                window_bytes = 0;
-            }
-
-            on_progress(UpdateProgress {
-                current_file: rel_unix.clone(),
-                files_done: idx,
-                files_total,
-                bytes_done,
-                bytes_total,
-                speed: current_speed.clone(),
-            });
-        }
-        file.flush().await?;
-        drop(file);
-
-        let actual_hash = tokio::task::spawn_blocking({
-            let tmp_check = tmp.clone();
-            move || file_sha1(&tmp_check)
-        })
-        .await??;
-        if !actual_hash.eq_ignore_ascii_case(&entry.hash) {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            bail!(
-                "Checksum mismatch for {rel_unix} (expected {}, got {actual_hash})",
-                entry.hash
-            );
-        }
-
-        tokio::fs::rename(&tmp, &dest).await?;
+                on_progress(UpdateProgress {
+                    current_file: rel_unix.clone(),
+                    files_done: idx,
+                    files_total,
+                    bytes_done,
+                    bytes_total,
+                    speed: current_speed.clone(),
+                });
+            },
+        )
+        .await?;
     }
 
     Ok((bytes_done, bytes_total))
@@ -378,24 +326,20 @@ pub async fn sync_raid_visuals(client_dir: &Path, enabled: bool) -> Result<()> {
     }
     let raid_url = SERVER.endpoints.raid_visuals_url.as_str();
     tracing::info!("Downloading Updated Raid Visuals from {raid_url}");
-    let tmp = target.with_extension("mpq.part");
-    let resp = reqwest::Client::builder()
+    let client = reqwest::Client::builder()
         .user_agent("node-fetch/1.0 (+https://github.com/bitinn/node-fetch)")
-        .build()?
-        .get(raid_url)
-        .send()
-        .await?
-        .error_for_status()?;
-
-    let mut stream = resp.bytes_stream();
-    let mut file = tokio::fs::File::create(&tmp).await?;
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk?;
-        file.write_all(&bytes).await?;
-    }
-    file.flush().await?;
-    drop(file);
-    tokio::fs::rename(&tmp, &target).await?;
+        .build()?;
+    transfer::download_to_file(
+        &client,
+        raid_url,
+        &target,
+        DownloadOptions {
+            skip_existing: false,
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .await?;
     tracing::info!("Installed Updated Raid Visuals at {}", target.display());
     Ok(())
 }
@@ -438,7 +382,7 @@ mod tests {
     fn file_sha1_computes_expected_digest() -> Result<()> {
         let p = std::env::temp_dir().join(format!("octo_rs_sha1_{}.bin", std::process::id()));
         std::fs::write(&p, b"octowow")?;
-        let digest = file_sha1(&p)?;
+        let digest = transfer::file_hash(&p, HashAlgo::Sha1)?;
         let _ = std::fs::remove_file(&p);
         assert_eq!(digest.len(), 40);
         assert_eq!(digest, "2c1dd1d7884f4beae842d4b5845df02261367dd5");
