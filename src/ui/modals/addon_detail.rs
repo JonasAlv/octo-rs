@@ -53,8 +53,9 @@ pub fn view<'a>(addon: &'a AddonInfo, p: Palette) -> Element<'a, Message> {
         column![
             row![
                 text(&addon.display_title)
+                    .font(p.display_font())
                     .size(tokens::FONT_MODAL_TITLE)
-                    .color(p.text_primary),
+                    .color(p.heading_color()),
                 space::horizontal(),
                 circle_btn(icons::CLOSE, p, Message::SelectAddonDetail(None)),
             ]

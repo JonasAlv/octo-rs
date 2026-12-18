@@ -5,34 +5,34 @@ use crate::core::addons::AddonInfo;
 use crate::ui::app::{AddonTab, Message, OctoApp};
 use crate::ui::theme::{self, Palette, icons, tabler_icon};
 use crate::ui::tokens;
-use crate::ui::widgets::accent_text;
+use crate::ui::widgets::{accent_text, sub_tab_title, sub_tabs_bar};
 
 const ADDONS_PER_PAGE: usize = 8;
 
-pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
-    let tab_btn = |label: &'static str, tab: AddonTab| {
-        let active = app.addon_tab == tab;
-        button(text(label).size(13).color(if active {
-            p.accent_text
-        } else {
-            p.text_secondary
-        }))
-        .style(theme::segmented_tab_style(p, active))
-        .padding([6, 14])
-        .on_press(Message::SetAddonTab(tab))
-    };
-
-    let section_tabs = container(
-        row![
-            tab_btn("Recommended", AddonTab::Recommended),
-            tab_btn("Available", AddonTab::Available),
-            tab_btn("Installed", AddonTab::Installed),
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center),
-    )
-    .style(theme::segmented_bar_style(p))
-    .padding(4);
+pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
+    let section_tabs = sub_tabs_bar(
+        vec![
+            sub_tab_title(
+                "Recommended",
+                app.addon_tab == AddonTab::Recommended,
+                p,
+                Message::SetAddonTab(AddonTab::Recommended),
+            ),
+            sub_tab_title(
+                "Available",
+                app.addon_tab == AddonTab::Available,
+                p,
+                Message::SetAddonTab(AddonTab::Available),
+            ),
+            sub_tab_title(
+                "Installed",
+                app.addon_tab == AddonTab::Installed,
+                p,
+                Message::SetAddonTab(AddonTab::Installed),
+            ),
+        ],
+        p,
+    );
 
     let top_bar = row![
         section_tabs,
@@ -42,14 +42,42 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
             text_input("Search addons...", &app.addon_search)
                 .style(theme::cosmic_input_style(p))
                 .on_input(Message::SetAddonSearch)
-                .width(230)
-                .size(13),
+                .width(200)
+                .size(tokens::FONT_BODY),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(Alignment::Center),
+        button(
+            row![
+                tabler_icon(icons::ADD, tokens::ICON_XS).color(p.accent_fg),
+                accent_text("Add custom", tokens::FONT_CAPTION, p),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        )
+        .style(theme::ghost_button_style(p))
+        .padding([4, 8])
+        .on_press(Message::ToggleCustomAddonForm),
+        button(
+            row![
+                tabler_icon(icons::LINK_EXTERNAL, tokens::ICON_XS).color(p.text_secondary),
+                text("Catalogs")
+                    .size(tokens::FONT_CAPTION)
+                    .color(p.text_secondary),
+            ]
+            .spacing(4)
+            .align_y(Alignment::Center),
+        )
+        .style(theme::ghost_button_style(p))
+        .padding([4, 8])
+        .on_press(Message::OpenCatalogsDir),
+        button(tabler_icon(icons::REFRESH, tokens::ICON_SM).color(p.text_secondary))
+            .style(theme::ghost_button_style(p))
+            .padding([4, 8])
+            .on_press(Message::LoadAddons),
     ]
-    .align_y(Alignment::Center)
-    .padding([12, 20]);
+    .spacing(8)
+    .align_y(Alignment::Center);
 
     let q = app.addon_search.trim().to_ascii_lowercase();
     let matches = |a: &&AddonInfo| q.is_empty() || a.name.to_ascii_lowercase().contains(&q);
@@ -81,9 +109,7 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
         visible_addons
     };
 
-    let mut list = column![]
-        .spacing(tokens::SPACE_SM)
-        .padding(tokens::PAD_PAGE);
+    let mut list = column![].spacing(0);
 
     if page_addons.is_empty() {
         let empty_msg = if !q.is_empty() {
@@ -93,77 +119,55 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
         } else {
             "No addons available."
         };
-        list = list.push(container(text(empty_msg).size(13).color(p.text_muted)).padding([16, 4]));
+        list = list.push(
+            container(text(empty_msg).size(tokens::FONT_BODY).color(p.text_muted))
+                .padding(tokens::PAD_ROW),
+        );
     } else {
-        for addon in page_addons {
-            list = list.push(addon_card_row(addon, p));
+        for (idx, addon) in page_addons.iter().enumerate() {
+            if idx > 0 {
+                list = list.push(theme::subtle_rule(p));
+            }
+            list = list.push(addon_row(addon, is_rec(addon), p));
         }
     }
 
     let custom_form: Element<'_, Message> = if app.show_custom_addon {
-        row![
-            text_input("Folder name (e.g. MyAddon)", &app.custom_addon_name)
-                .style(theme::cosmic_input_style(p))
-                .on_input(Message::SetCustomAddonName)
-                .width(200)
-                .size(13),
-            text_input("Git URL (https://...)", &app.custom_addon_url)
-                .style(theme::cosmic_input_style(p))
-                .on_input(Message::SetCustomAddonUrl)
-                .width(Length::Fill)
-                .size(13),
-            button(text("Clone").size(13))
-                .style(theme::primary_pill_btn_style(p))
-                .padding([8, 16])
-                .on_press(Message::SubmitCustomAddon),
-        ]
-        .spacing(8)
-        .padding([10, 20])
+        container(
+            row![
+                text_input("Folder name (e.g. MyAddon)", &app.custom_addon_name)
+                    .style(theme::cosmic_input_style(p))
+                    .on_input(Message::SetCustomAddonName)
+                    .width(200)
+                    .size(tokens::FONT_BODY),
+                text_input("Git URL (https://...)", &app.custom_addon_url)
+                    .style(theme::cosmic_input_style(p))
+                    .on_input(Message::SetCustomAddonUrl)
+                    .width(Length::Fill)
+                    .size(tokens::FONT_BODY),
+                button(text("Clone").size(tokens::FONT_BODY))
+                    .style(theme::primary_pill_btn_style(p))
+                    .padding([8, 16])
+                    .on_press(Message::SubmitCustomAddon),
+            ]
+            .spacing(8)
+            .padding(tokens::PAD_CARD)
+            .align_y(Alignment::Center),
+        )
+        .style(theme::grouped_card_style(p))
         .into()
     } else {
         column![].into()
     };
 
     let mut bottom_bar = row![
-        button(
-            row![
-                tabler_icon(icons::REFRESH, 14).color(p.text_secondary),
-                text("Check for updates").size(13).color(p.text_secondary),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center)
-        )
-        .style(theme::ghost_button_style(p))
-        .on_press(Message::LoadAddons),
-        space::horizontal(),
-        button(
-            row![
-                tabler_icon(icons::ADD, 14).color(p.accent_fg),
-                accent_text("Add custom git addon", 13, p),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center)
-        )
-        .style(theme::ghost_button_style(p))
-        .on_press(Message::ToggleCustomAddonForm),
-        button(
-            row![
-                tabler_icon(icons::LINK_EXTERNAL, 14).color(p.text_secondary),
-                text("Catalogs").size(12).color(p.text_secondary),
-            ]
-            .spacing(5)
-            .align_y(Alignment::Center)
-        )
-        .style(theme::ghost_button_style(p))
-        .on_press(Message::OpenCatalogsDir),
-        space::horizontal(),
         text(format!("{visible_count} addons"))
-            .size(12)
+            .size(tokens::FONT_CAPTION)
             .color(p.text_muted),
+        space::horizontal(),
     ]
     .spacing(8)
-    .align_y(Alignment::Center)
-    .padding([10, 20]);
+    .align_y(Alignment::Center);
 
     if app.addon_tab == AddonTab::Available {
         bottom_bar = bottom_bar
@@ -190,21 +194,23 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
             );
     }
 
-    container(column![
+    let content = column![
         top_bar,
-        theme::subtle_rule(p),
-        scrollable(list).height(Length::Fill),
         custom_form,
-        theme::subtle_rule(p),
+        scrollable(container(list).style(theme::grouped_card_style(p))).height(Length::Fill),
         bottom_bar,
-    ])
-    .style(theme::surface_card_style(p))
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    ]
+    .spacing(tokens::SPACE_MD)
+    .padding(tokens::PAD_PAGE);
+
+    container(content)
+        .style(theme::surface_card_style(p))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
-fn addon_card_row(addon: &AddonInfo, p: Palette) -> Element<'_, Message> {
+fn addon_row(addon: &AddonInfo, recommended: bool, p: Palette) -> Element<'static, Message> {
     let has_missing_deps = !addon.missing_deps.is_empty();
     let info_icon = if has_missing_deps {
         tabler_icon(icons::WARNING, tokens::ICON_LG).color(p.warning)
@@ -237,40 +243,42 @@ fn addon_card_row(addon: &AddonInfo, p: Palette) -> Element<'_, Message> {
         space::horizontal().width(0).into()
     };
 
-    container(
+    row![
+        button(info_icon)
+            .style(theme::ghost_button_style(p))
+            .padding([4, 6])
+            .on_press(Message::SelectAddonDetail(Some(Box::new(addon.clone())))),
         row![
-            button(info_icon)
+            if addon.installed {
+                accent_text(addon.display_title.clone(), tokens::FONT_HEADING, p)
+            } else {
+                text(addon.display_title.clone())
+                    .size(tokens::FONT_HEADING)
+                    .color(p.text_primary)
+                    .into()
+            },
+            if recommended {
+                Element::from(tabler_icon(icons::STAR, tokens::ICON_XS).color(p.accent_fg))
+            } else {
+                space::horizontal().width(0).into()
+            },
+            button(tabler_icon(icons::GIT_FORK, tokens::ICON_SM).color(p.text_muted))
                 .style(theme::ghost_button_style(p))
-                .padding([4, 6])
-                .on_press(Message::SelectAddonDetail(Some(Box::new(addon.clone())))),
-            row![
-                if addon.installed {
-                    accent_text(&addon.display_title, tokens::FONT_HEADING, p)
-                } else {
-                    text(&addon.display_title)
-                        .size(tokens::FONT_HEADING)
-                        .color(p.text_primary)
-                        .into()
-                },
-                button(tabler_icon(icons::GIT_FORK, tokens::ICON_SM).color(p.text_muted))
-                    .style(theme::ghost_button_style(p))
-                    .padding([2, 4])
-                    .on_press(Message::OpenUrl(addon.git_url.clone())),
-            ]
-            .spacing(tokens::SPACE_XS)
-            .align_y(Alignment::Center)
-            .width(Length::FillPortion(3)),
-            text(addon.description.as_deref().unwrap_or(""))
-                .size(tokens::FONT_CAPTION)
-                .color(p.text_secondary)
-                .width(Length::FillPortion(5)),
-            missing_label,
-            action_btn,
+                .padding([2, 4])
+                .on_press(Message::OpenUrl(addon.git_url.clone())),
         ]
-        .spacing(10)
-        .padding([10, 14])
-        .align_y(Alignment::Center),
-    )
-    .style(theme::grouped_card_style(p))
+        .spacing(tokens::SPACE_XS)
+        .align_y(Alignment::Center)
+        .width(Length::FillPortion(3)),
+        text(addon.description.clone().unwrap_or_default())
+            .size(tokens::FONT_CAPTION)
+            .color(p.text_secondary)
+            .width(Length::FillPortion(5)),
+        missing_label,
+        action_btn,
+    ]
+    .spacing(10)
+    .padding(tokens::PAD_ROW)
+    .align_y(Alignment::Center)
     .into()
 }

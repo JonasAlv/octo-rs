@@ -650,26 +650,13 @@ pub fn is_desktop_entry_installed() -> bool {
 }
 
 pub fn sync_desktop_icon(rgba: &[u8], size: u32) -> anyhow::Result<PathBuf> {
-    use sha2::{Digest, Sha256};
-
     let icons_dir = icon_cache_dir()?;
     std::fs::create_dir_all(&icons_dir)?;
     let png = super::encode_png_rgba(rgba, size)?;
-    let digest = Sha256::digest(&png);
-    let short_hash = hex::encode(&digest[..4]);
-    let file_name = format!("icon-{short_hash}.png");
-    let icon_path = icons_dir.join(&file_name);
-
-    if !icon_path.is_file() {
-        let tmp = icons_dir.join(format!("{file_name}.tmp"));
-        std::fs::write(&tmp, &png)?;
-        std::fs::rename(&tmp, &icon_path)?;
-    }
-
-    // Rewrite `.desktop` with the new icon filename so KDE/GNOME/COSMIC/Walker bust their cache.
-    if is_desktop_entry_installed() {
-        write_desktop_file(&icon_path)?;
-    }
+    let icon_path = icons_dir.join("octolauncher.png");
+    let tmp = icons_dir.join("octolauncher.png.tmp");
+    std::fs::write(&tmp, &png)?;
+    std::fs::rename(&tmp, &icon_path)?;
     Ok(icon_path)
 }
 
@@ -704,17 +691,24 @@ where
     }
     let exe_path = crate::core::self_update::current_binary_path()?;
     let expected_exec = format!("Exec=\"{}\"", exe_path.display());
+    let mut exec_ok = false;
+    let mut existing_icon_path: Option<PathBuf> = None;
     if let Ok(raw) = std::fs::read_to_string(&desktop_path) {
-        let exec_ok = raw.lines().any(|l| l.trim() == expected_exec);
-        let icon_ok = raw
+        exec_ok = raw.lines().any(|l| l.trim() == expected_exec);
+        existing_icon_path = raw
             .lines()
             .find_map(|l| l.trim().strip_prefix("Icon="))
-            .is_some_and(|p| Path::new(p).is_file());
-        if exec_ok && icon_ok {
-            return Ok(false);
-        }
+            .map(PathBuf::from)
+            .filter(|p| p.is_file());
     }
     let rgba = render_icon();
+    if exec_ok
+        && let Some(ref icon_path) = existing_icon_path
+        && let Ok(new_png) = super::encode_png_rgba(&rgba, size)
+        && std::fs::read(icon_path).ok().as_deref() == Some(new_png.as_slice())
+    {
+        return Ok(false);
+    }
     install_desktop_entry(&rgba, size)?;
     Ok(true)
 }

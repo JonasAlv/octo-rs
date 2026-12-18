@@ -1,5 +1,6 @@
 pub mod schema;
 pub mod server;
+pub mod theme;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -8,8 +9,8 @@ use anyhow::{Context, Result};
 use directories::BaseDirs;
 
 pub use schema::{
-    AccentMode, ClientLocale, CornerRoundness, LogoStyle, Preferences, ServerKind, ThemeMode,
-    TitleStyle, TrayIconStyle,
+    ClientBranch, ClientLocale, CornerRoundness, LauncherTheme, LogoStyle, Preferences, ServerKind,
+    ThemeMode, TrayIconStyle,
 };
 pub use server::SERVER;
 
@@ -141,7 +142,8 @@ mod tests {
         let decoded: Preferences = toml::from_str(&encoded)?;
         assert_eq!(decoded.locale, prefs.locale);
         assert_eq!(decoded.server, prefs.server);
-        assert_eq!(decoded.accent_mode, prefs.accent_mode);
+        assert_eq!(decoded.launcher_theme, prefs.launcher_theme);
+        assert_eq!(decoded.modern_theme_mode, prefs.modern_theme_mode);
         assert_eq!(decoded.corner_roundness, prefs.corner_roundness);
         assert_eq!(decoded.config.far_clip, prefs.config.far_clip);
         Ok(())

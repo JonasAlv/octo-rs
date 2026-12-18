@@ -18,9 +18,11 @@ hd_index_url = "https://pub-a854abaa40ad406a86b1fc6390dd259c.r2.dev/index.html"
 hd_readme_url = "https://github.com/fmustafayaman/OctoWoW-HD-Switch#readme"
 hd_manifest_url = "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/latest/download/manifest-v3.json"
 hd_switch_zip_url = "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/download/v1.2.7/OctoWoW-HD-Switch-v1.2.7.zip"
+forever_feed_url = "http://forever-dl.octowow.st:18081/forever/forever.json"
 
 [features]
 ptr = true
+forever = true
 priority_auth = true
 artworks = true
 mods = true

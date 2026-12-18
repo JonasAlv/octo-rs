@@ -2,12 +2,16 @@ use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Alignment, Element, Length};
 
 use crate::ui::app::{Message, OctoApp};
-use crate::ui::theme::{self, Palette};
+use crate::ui::theme::{self, Palette, icons, tabler_icon};
 use crate::ui::tokens;
-use crate::ui::widgets::{accent_text, cosmic_input_row, cosmic_toggle_row};
+use crate::ui::widgets::{cosmic_input_row, cosmic_toggle_row};
 
-pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
-    let general_group = container(
+pub fn view<'a>(
+    app: &'a OctoApp,
+    p: Palette,
+    top_bar: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let tweaks_group = container(
         column![
             cosmic_toggle_row(
                 "Always auto-loot",
@@ -44,13 +48,7 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
                 p,
                 Message::SetNameplateRange,
             ),
-        ]
-        .spacing(0),
-    )
-    .style(theme::grouped_card_style(p));
-
-    let camera_group = container(
-        column![
+            theme::subtle_rule(p),
             cosmic_input_row(
                 "Field of View",
                 "Recommended for widescreen. [Vanilla: 90] [Tweaks: 110]",
@@ -86,41 +84,32 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
                 p,
                 Message::SetCameraDistance,
             ),
+            theme::subtle_rule(p),
+            cosmic_toggle_row(
+                "Background sounds",
+                "Allows game sounds to play while the game is minimized.",
+                app.prefs.config.sound_in_background,
+                true,
+                p,
+                Message::ToggleSoundInBg,
+            ),
         ]
         .spacing(0),
     )
     .style(theme::grouped_card_style(p));
 
-    let sound_group = container(cosmic_toggle_row(
-        "Background sounds",
-        "Allows game sounds to play while the game is minimized.",
-        app.prefs.config.sound_in_background,
-        true,
-        p,
-        Message::ToggleSoundInBg,
-    ))
-    .style(theme::grouped_card_style(p));
-
     let content = column![
-        text("General")
-            .size(tokens::FONT_HEADING)
-            .color(p.text_secondary),
-        general_group,
-        text("Camera")
-            .size(tokens::FONT_HEADING)
-            .color(p.text_secondary),
-        camera_group,
-        text("Sounds")
-            .size(tokens::FONT_HEADING)
-            .color(p.text_secondary),
-        sound_group,
+        top_bar,
+        tweaks_group,
         row![
             row![
-                accent_text("Highlighted", tokens::FONT_CAPTION, p),
-                text(" options are recommended and enabled by default.")
+                tabler_icon(icons::STAR, tokens::ICON_XS).color(p.accent_fg),
+                text("Recommended default.")
                     .size(tokens::FONT_CAPTION)
                     .color(p.text_muted),
-            ],
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
             space::horizontal(),
             button(text("Reset Defaults").size(tokens::FONT_BODY))
                 .style(theme::outlined_button_style(p))
@@ -130,7 +119,7 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
         .align_y(Alignment::Center),
     ]
     .spacing(tokens::SPACE_MD)
-    .padding([16, 20]);
+    .padding(tokens::PAD_PAGE);
 
     container(scrollable(content).height(Length::Fill))
         .style(theme::surface_card_style(p))

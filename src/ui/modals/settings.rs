@@ -8,6 +8,7 @@ use crate::config::ServerKind;
 use crate::platform;
 use crate::ui::app::{Message, OctoApp};
 use crate::ui::theme::{self, Palette, icons};
+use crate::ui::tokens;
 use crate::ui::widgets::{accent_text, circle_btn, cosmic_toggle_row};
 
 pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
@@ -162,7 +163,10 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
     let modal_card = container(
         column![
             row![
-                text("Settings").size(18).color(p.text_primary),
+                text("Settings")
+                    .font(p.display_font())
+                    .size(tokens::FONT_MODAL_TITLE)
+                    .color(p.heading_color()),
                 text(format!("v{}", crate::core::self_update::CURRENT_VERSION))
                     .size(12)
                     .color(p.text_muted),
@@ -175,11 +179,22 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            container(
+            container({
+                let is_forever = app.prefs.client_branch == crate::config::ClientBranch::Forever116;
+                let loc_label = if is_forever {
+                    "Install Location (Forever 1.16)"
+                } else {
+                    "Install Location (1.12)"
+                };
+                let loc_path = if is_forever {
+                    app.prefs.forever_dir.as_deref()
+                } else {
+                    app.prefs.client_dir.as_deref()
+                };
                 row![
                     column![
-                        text("Install Location").size(12).color(p.text_secondary),
-                        text(app.prefs.client_dir.as_deref().unwrap_or("Not selected"))
+                        text(loc_label).size(12).color(p.text_secondary),
+                        text(loc_path.unwrap_or("Not selected"))
                             .size(13)
                             .color(p.text_primary),
                     ]
@@ -196,8 +211,8 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center)
-                .padding([10, 14]),
-            )
+                .padding([10, 14])
+            })
             .style(theme::grouped_card_style(p)),
             row![general_col, runner_col].spacing(14),
             row![

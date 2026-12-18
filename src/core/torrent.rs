@@ -30,6 +30,27 @@ pub async fn download_client_torrent<F>(
     client_dir: &Path,
     keep_seeding: bool,
     cancel: Arc<AtomicBool>,
+    on_progress: F,
+) -> Result<(u64, u64)>
+where
+    F: FnMut(u64, u64, &str, Option<String>) + Send,
+{
+    download_torrent_url(
+        client_dir,
+        &SERVER.endpoints.torrent_url,
+        keep_seeding,
+        cancel,
+        on_progress,
+    )
+    .await
+}
+
+/// Downloads or verifies a client into `client_dir` from an arbitrary `.torrent` URL.
+pub async fn download_torrent_url<F>(
+    client_dir: &Path,
+    torrent_url: &str,
+    keep_seeding: bool,
+    cancel: Arc<AtomicBool>,
     mut on_progress: F,
 ) -> Result<(u64, u64)>
 where
@@ -48,7 +69,7 @@ where
 
     let handle = match session
         .add_torrent(
-            AddTorrent::from_url(&SERVER.endpoints.torrent_url),
+            AddTorrent::from_url(torrent_url),
             Some(client_torrent_opts(client_dir)),
         )
         .await

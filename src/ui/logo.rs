@@ -1,5 +1,4 @@
-use iced::widget::{container, stack, svg};
-use iced::{Color, Element, Padding, window};
+use iced::{Color, window};
 use resvg::{tiny_skia, usvg};
 
 use crate::config::{LogoStyle, TrayIconStyle};
@@ -25,51 +24,6 @@ fn tinted_svg(style: LogoStyle, color: Color) -> String {
         LogoStyle::Sticker => PINK_STICKER_SVG,
     };
     raw.replace("#8a40d9", &color_hex(color))
-}
-
-fn shadow_svg(style: LogoStyle, opacity: f32) -> String {
-    let raw = match style {
-        LogoStyle::Octopus => OCTO_LOGO_SVG,
-        LogoStyle::Silhouette => OCTO_SILHOUETTE_SVG,
-        LogoStyle::Cute => CUTE_OCTO_SVG,
-        LogoStyle::Sticker => PINK_STICKER_SVG,
-    };
-    raw.replace("#8a40d9", "#000000").replacen(
-        "<svg ",
-        &format!("<svg opacity=\"{opacity:.2}\" "),
-        1,
-    )
-}
-
-pub fn crest_logo<'a, Message: 'a>(
-    palette: Palette,
-    style: LogoStyle,
-    size: f32,
-) -> Element<'a, Message> {
-    let fg_handle = svg::Handle::from_memory(tinted_svg(style, palette.accent_fg).into_bytes());
-    let fg = svg(fg_handle).width(size).height(size);
-    if palette.panel.a < 0.99 {
-        let opacity = if palette.is_dark { 0.65 } else { 0.28 };
-        let sh_handle = svg::Handle::from_memory(shadow_svg(style, opacity).into_bytes());
-        let sh = svg(sh_handle).width(size).height(size);
-        stack![
-            container(sh).padding(Padding {
-                top: 2.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 1.5,
-            }),
-            container(fg).padding(Padding {
-                top: 0.0,
-                right: 1.5,
-                bottom: 2.0,
-                left: 0.0,
-            }),
-        ]
-        .into()
-    } else {
-        fg.into()
-    }
 }
 
 /// Rasterizes the vector octopus SVG into a straight-RGBA buffer at `size`x`size`.
@@ -121,11 +75,20 @@ pub fn render_tray_rgba(
         TrayIconStyle::Accent => palette.accent,
         TrayIconStyle::Monochrome => {
             if crate::platform::detect_system_dark() {
-                Color::from_rgb(0.94, 0.94, 0.96)
+                Color::from_rgb(0.76, 0.77, 0.80)
             } else {
-                Color::from_rgb(0.12, 0.12, 0.15)
+                Color::from_rgb(0.20, 0.20, 0.24)
             }
         }
     };
     render_octopus_rgba(color, logo, size)
+}
+
+pub fn render_shortcut_rgba(
+    palette: Palette,
+    style: TrayIconStyle,
+    logo: LogoStyle,
+    size: u32,
+) -> Vec<u8> {
+    render_tray_rgba(palette, style, logo, size)
 }

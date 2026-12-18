@@ -74,8 +74,9 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
             row![
                 column![
                     text("Configure Individual HD Packs")
-                        .size(tokens::FONT_TITLE)
-                        .color(p.text_primary),
+                        .font(p.display_font())
+                        .size(tokens::FONT_CTA)
+                        .color(p.heading_color()),
                     text(
                         "Toggling off keeps .mpq.disabled on disk; use Trash icon to delete files."
                     )

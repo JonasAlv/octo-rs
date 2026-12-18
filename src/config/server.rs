@@ -20,6 +20,7 @@ pub struct ServerEndpoints {
     pub hd_readme_url: String,
     pub hd_manifest_url: String,
     pub hd_switch_zip_url: String,
+    pub forever_feed_url: String,
 }
 
 impl Default for ServerEndpoints {
@@ -38,6 +39,7 @@ impl Default for ServerEndpoints {
             hd_readme_url: "https://github.com/fmustafayaman/OctoWoW-HD-Switch#readme".to_string(),
             hd_manifest_url: "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/latest/download/manifest-v3.json".to_string(),
             hd_switch_zip_url: "https://github.com/fmustafayaman/OctoWoW-HD-Switch/releases/download/v1.2.7/OctoWoW-HD-Switch-v1.2.7.zip".to_string(),
+            forever_feed_url: "http://forever-dl.octowow.st:18081/forever/forever.json".to_string(),
         }
     }
 }
@@ -46,6 +48,7 @@ impl Default for ServerEndpoints {
 #[serde(default)]
 pub struct ServerFeatures {
     pub ptr: bool,
+    pub forever: bool,
     pub priority_auth: bool,
     pub artworks: bool,
     pub mods: bool,
@@ -57,6 +60,7 @@ impl Default for ServerFeatures {
     fn default() -> Self {
         Self {
             ptr: true,
+            forever: true,
             priority_auth: true,
             artworks: true,
             mods: true,

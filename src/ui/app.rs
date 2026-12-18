@@ -8,13 +8,12 @@ use iced::widget::{
     button, column, container, image, mouse_area, pick_list, progress_bar, row, space, stack, text,
 };
 use iced::{
-    Alignment, Color, ContentFit, Element, Font, Length, Padding, Size, Subscription, Task, Theme,
-    window,
+    Alignment, Color, ContentFit, Element, Length, Size, Subscription, Task, Theme, window,
 };
 
 use crate::config::{
-    AccentMode, ClientLocale, CornerRoundness, LogoStyle, Preferences, ServerKind, ThemeMode,
-    TitleStyle, TrayIconStyle, is_valid_client_dir, load_preferences, save_preferences,
+    ClientBranch, ClientLocale, CornerRoundness, LauncherTheme, LogoStyle, Preferences, SERVER,
+    ServerKind, ThemeMode, TrayIconStyle, is_valid_client_dir, load_preferences, save_preferences,
 };
 use crate::core::addons::AddonInfo;
 use crate::core::artwork::{self, ArtworkItem};
@@ -23,7 +22,7 @@ use crate::core::news::NewsItem;
 use crate::core::torrent;
 use crate::core::updater::UpdateProgress;
 use crate::platform::{self, ProtonInstall};
-use crate::ui::logo::{crest_logo, crest_window_icon};
+use crate::ui::logo::crest_window_icon;
 use crate::ui::modals;
 use crate::ui::theme::{self, Palette, icons, tabler_icon};
 use crate::ui::tokens;
@@ -51,7 +50,6 @@ pub(in crate::ui) fn main_window_settings(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     News,
-    Tweaks,
     Addons,
     Mods,
     Artworks,
@@ -69,6 +67,7 @@ pub enum AddonTab {
 pub enum ModsTab {
     Mods,
     HdPacks,
+    Tweaks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +106,7 @@ pub enum Message {
     LauncherUpdateProgress(f32),
     LauncherUpdateDone(Result<crate::core::self_update::UpdateOutcome, String>),
     SelectServer(ServerKind),
+    SelectClientBranch(ClientBranch),
     SelectLocale(ClientLocale),
     SelectProton(String),
     ToggleCleanWdb(bool),
@@ -128,12 +128,12 @@ pub enum Message {
     SetCameraDistance(String),
     SetNameplateRange(String),
     ResetTweaks,
-    SetThemeMode(ThemeMode),
-    SetAccentMode(AccentMode),
+    SetLauncherTheme(LauncherTheme),
+    SetModernThemeMode(ThemeMode),
     SetCornerRoundness(CornerRoundness),
     SetTrayIconStyle(TrayIconStyle),
+    SetShortcutIconStyle(TrayIconStyle),
     SetLogoStyle(LogoStyle),
-    SetTitleStyle(TitleStyle),
     SetBackgroundArtwork(Option<String>),
     DownloadArtwork(String),
     ArtworkDownloadProgress(String, u8),
@@ -207,7 +207,11 @@ pub struct OctoApp {
     pub(super) auth_state: AuthState,
     pub(super) palette: Palette,
     pub(super) artwork_accent: Option<Color>,
+    pub(super) default_bg_accent: Option<Color>,
     pub(super) background_handle: Option<image::Handle>,
+    pub(super) default_background_handle: image::Handle,
+    pub(super) header_logo_handle: image::Handle,
+    pub(super) header_logo_forever_handle: image::Handle,
     pub(super) active_tab: Tab,
     pub(super) show_settings: bool,
     pub(super) pending_install_after_pick: bool,
@@ -285,12 +289,14 @@ impl OctoApp {
                 },
                 None => (None, None, None),
             };
+        let default_bg_bytes = include_bytes!("../../assets/backgrounds/default_bg.jpg");
+        let default_bg_accent = artwork::extract_dominant_accent_from_bytes(default_bg_bytes)
+            .map(|(r, g, b)| Color::from_rgb(r, g, b));
         let palette = Palette::resolve(
-            prefs.theme_mode,
-            prefs.accent_mode,
+            prefs.launcher_theme,
+            prefs.modern_theme_mode,
             prefs.corner_roundness,
-            artwork_accent,
-            background_handle.is_some(),
+            artwork_accent.or(default_bg_accent),
         );
         let tray = AppTray::new(palette, prefs.tray_icon_style, prefs.logo_style);
         let proton_versions = platform::list_proton_versions();
@@ -317,7 +323,15 @@ impl OctoApp {
             auth_state: auth::load_auth_state(),
             palette,
             artwork_accent,
+            default_bg_accent,
             background_handle,
+            default_background_handle: image::Handle::from_bytes(default_bg_bytes.as_slice()),
+            header_logo_handle: image::Handle::from_bytes(
+                include_bytes!("../../assets/icons/header_logo.png").as_slice(),
+            ),
+            header_logo_forever_handle: image::Handle::from_bytes(
+                include_bytes!("../../assets/icons/header_logo_forever.png").as_slice(),
+            ),
             active_tab: Tab::News,
             show_settings: false,
             pending_install_after_pick: false,
@@ -392,13 +406,21 @@ impl OctoApp {
             tasks.push(Task::done(Message::LoadArtworks));
         }
         if app.desktop_entry_installed {
-            let color = app.palette.accent_fg;
-            let style = app.prefs.logo_style;
+            let palette = app.palette;
+            let shortcut_style = app.prefs.shortcut_icon_style;
+            let logo_style = app.prefs.logo_style;
             tasks.push(Task::perform(
                 async move {
                     let _ = tokio::task::spawn_blocking(move || {
                         let _ = platform::refresh_desktop_entry_if_moved(
-                            || crate::ui::logo::render_octopus_rgba(color, style, 256),
+                            || {
+                                crate::ui::logo::render_shortcut_rgba(
+                                    palette,
+                                    shortcut_style,
+                                    logo_style,
+                                    256,
+                                )
+                            },
                             256,
                         );
                     })
@@ -442,8 +464,7 @@ impl OctoApp {
             subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Message::PollTray));
         }
         subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::PollGameStatus));
-        if self.prefs.theme_mode == ThemeMode::System
-            || self.prefs.accent_mode == AccentMode::System
+        if self.prefs.launcher_theme == LauncherTheme::ModernSolid
             || self.prefs.tray_icon_style == TrayIconStyle::Monochrome
         {
             subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::PollSystemTheme));
@@ -483,11 +504,10 @@ impl OctoApp {
 
     pub(in crate::ui) fn refresh_palette(&mut self) {
         self.palette = Palette::resolve(
-            self.prefs.theme_mode,
-            self.prefs.accent_mode,
+            self.prefs.launcher_theme,
+            self.prefs.modern_theme_mode,
             self.prefs.corner_roundness,
-            self.artwork_accent,
-            self.background_handle.is_some(),
+            self.artwork_accent.or(self.default_bg_accent),
         );
     }
 
@@ -513,48 +533,63 @@ impl OctoApp {
     pub fn view(&self, _id: window::Id) -> Element<'_, Message> {
         let p = self.palette;
 
-        let segmented_tabs = container(
-            row![
-                seg_tab("News", self.active_tab == Tab::News, Tab::News, p),
-                seg_tab("Tweaks", self.active_tab == Tab::Tweaks, Tab::Tweaks, p),
-                seg_tab("Addons", self.active_tab == Tab::Addons, Tab::Addons, p),
-                seg_tab("Mods", self.active_tab == Tab::Mods, Tab::Mods, p),
-                seg_tab(
-                    "Artworks",
-                    self.active_tab == Tab::Artworks,
-                    Tab::Artworks,
-                    p
-                ),
-                seg_tab("Theme", self.active_tab == Tab::Theme, Tab::Theme, p),
-            ]
-            .spacing(4)
-            .padding(4),
-        )
-        .style(theme::segmented_bar_style(p));
+        let is_forever = self.prefs.client_branch == ClientBranch::Forever116;
+        let tab_spacing = if p.is_warcraft() {
+            tokens::SPACE_MD
+        } else {
+            4.0
+        };
+        let mut tabs_row = row![seg_tab("News", self.active_tab == Tab::News, Tab::News, p)]
+            .spacing(tab_spacing)
+            .align_y(Alignment::Center);
+        tabs_row = tabs_row.push(seg_tab(
+            "Addons",
+            self.active_tab == Tab::Addons,
+            Tab::Addons,
+            p,
+        ));
+        if !is_forever {
+            tabs_row = tabs_row.push(seg_tab("Mods", self.active_tab == Tab::Mods, Tab::Mods, p));
+        }
+        let tabs_row = tabs_row
+            .push(seg_tab(
+                "Artworks",
+                self.active_tab == Tab::Artworks,
+                Tab::Artworks,
+                p,
+            ))
+            .push(seg_tab(
+                "Theme",
+                self.active_tab == Tab::Theme,
+                Tab::Theme,
+                p,
+            ));
+        let segmented_tabs: Element<'_, Message> = if p.is_warcraft() {
+            tabs_row.into()
+        } else {
+            container(tabs_row.padding(4))
+                .style(theme::segmented_bar_style(p))
+                .into()
+        };
 
-        let locale_picker = row![
-            tabler_icon(icons::GLOBE, tokens::ICON_MD).color(p.text_secondary),
-            pick_list(
-                ClientLocale::ALL
+        let locale_picker = pick_list(
+            ClientLocale::ALL
+                .iter()
+                .map(|l| l.tag().to_string())
+                .collect::<Vec<_>>(),
+            Some(self.prefs.locale.tag().to_string()),
+            |tag| {
+                let loc = ClientLocale::ALL
                     .iter()
-                    .map(|l| l.tag().to_string())
-                    .collect::<Vec<_>>(),
-                Some(self.prefs.locale.tag().to_string()),
-                |tag| {
-                    let loc = ClientLocale::ALL
-                        .iter()
-                        .copied()
-                        .find(|l| l.tag() == tag)
-                        .unwrap_or_default();
-                    Message::SelectLocale(loc)
-                },
-            )
-            .style(theme::cosmic_pick_list_style(p))
-            .menu_style(theme::cosmic_menu_style(p))
-            .text_size(tokens::FONT_CAPTION),
-        ]
-        .spacing(tokens::SPACE_XS)
-        .align_y(Alignment::Center);
+                    .copied()
+                    .find(|l| l.tag() == tag)
+                    .unwrap_or_default();
+                Message::SelectLocale(loc)
+            },
+        )
+        .style(theme::cosmic_pick_list_style(p))
+        .menu_style(theme::cosmic_menu_style(p))
+        .text_size(tokens::FONT_CAPTION);
 
         let window_controls = row![
             locale_picker,
@@ -574,28 +609,44 @@ impl OctoApp {
         .spacing(6)
         .align_y(Alignment::Center);
 
-        let title_font = Font::with_name(self.prefs.title_style.font_name());
+        let (logo_handle, logo_height) = if is_forever {
+            (
+                &self.header_logo_forever_handle,
+                tokens::HEADER_FOREVER_LOGO_HEIGHT,
+            )
+        } else {
+            (&self.header_logo_handle, tokens::HEADER_LOGO_HEIGHT)
+        };
         let header_bar = mouse_area(
             row![
-                row![
-                    crest_logo(p, self.prefs.logo_style, 60.0),
-                    outlined_header_title(title_font, p),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
+                container(
+                    image(logo_handle.clone())
+                        .height(logo_height)
+                        .content_fit(ContentFit::Contain),
+                )
+                .width(tokens::HEADER_LOGO_SLOT_WIDTH)
+                .align_x(Alignment::Center),
                 space::horizontal(),
                 segmented_tabs,
                 space::horizontal(),
-                window_controls,
+                container(window_controls)
+                    .height(logo_height)
+                    .align_y(Alignment::Start),
             ]
             .align_y(Alignment::Center)
-            .padding([6, 0]),
+            .padding([2, 0]),
         )
         .on_press(Message::DragWindow);
 
         let center_content = render_tab_content(self, self.active_tab, p);
 
-        let primary_label = if self.prefs.client_dir.is_none() {
+        let is_forever = self.prefs.client_branch == ClientBranch::Forever116;
+        let active_dir = if is_forever {
+            &self.prefs.forever_dir
+        } else {
+            &self.prefs.client_dir
+        };
+        let primary_label = if active_dir.is_none() {
             "Install"
         } else {
             "Play"
@@ -652,16 +703,71 @@ impl OctoApp {
                 auth_row,
                 text(&self.status_line)
                     .size(tokens::FONT_MICRO)
-                    .color(p.text_muted)
+                    .color(p.text_secondary)
                     .wrapping(text::Wrapping::WordOrGlyph),
             ]
             .spacing(2)
             .into()
         };
 
-        let footer = row![
-            container(status_block).width(Length::Fill),
-            if self.busy {
+        let branch_btn = |label: &'static str, branch: ClientBranch| {
+            let active = self.prefs.client_branch == branch;
+            if !p.is_warcraft() {
+                return button(text(label).size(tokens::FONT_CAPTION).color(if active {
+                    p.accent_text
+                } else {
+                    p.text_secondary
+                }))
+                .style(theme::segmented_tab_style(p, active))
+                .padding([6, 10])
+                .on_press_maybe(
+                    (!self.busy && !self.game_running)
+                        .then_some(Message::SelectClientBranch(branch)),
+                );
+            }
+            let underline = container(space::horizontal())
+                .width(tokens::NAV_UNDERLINE_WIDTH)
+                .height(tokens::NAV_UNDERLINE_HEIGHT)
+                .style(theme::nav_underline_style(p, active));
+            button(
+                column![
+                    text(label).font(theme::WOW_FONT).size(tokens::FONT_SECTION),
+                    underline,
+                ]
+                .spacing(tokens::SPACE_XS)
+                .align_x(Alignment::Center),
+            )
+            .style(theme::nav_tab_style(p, active))
+            .padding([4, 8])
+            .on_press_maybe(
+                (!self.busy && !self.game_running).then_some(Message::SelectClientBranch(branch)),
+            )
+        };
+
+        let mut footer = row![container(status_block).width(Length::Fill)]
+            .spacing(tokens::SPACE_MD)
+            .align_y(Alignment::Center);
+
+        if SERVER.features.forever {
+            let branch_row = row![
+                branch_btn("1.12", ClientBranch::Classic112),
+                branch_btn("Forever", ClientBranch::Forever116),
+            ];
+            let branch_widget: Element<'_, Message> = if p.is_warcraft() {
+                branch_row
+                    .spacing(tokens::SPACE_SM)
+                    .align_y(Alignment::Center)
+                    .into()
+            } else {
+                container(branch_row.spacing(3).padding(3))
+                    .style(theme::segmented_bar_style(p))
+                    .into()
+            };
+            footer = footer.push(branch_widget);
+        }
+
+        footer = footer
+            .push(if self.busy {
                 button(text("Cancel").size(tokens::FONT_BODY))
                     .style(theme::outlined_button_style(p))
                     .padding([10, 18])
@@ -673,15 +779,23 @@ impl OctoApp {
                     .on_press_maybe(
                         (!self.busy && !self.game_running).then_some(Message::StartVerify),
                     )
-            },
-            button(text(primary_label).size(tokens::FONT_TITLE))
+            })
+            .push(
+                button(
+                    text(primary_label)
+                        .font(p.display_font())
+                        .size(if p.is_warcraft() {
+                            tokens::FONT_CTA
+                        } else {
+                            tokens::FONT_HEADING
+                        }),
+                )
                 .style(theme::primary_pill_btn_style(p))
                 .padding([12, 34])
                 .on_press_maybe((!self.busy && !self.game_running).then_some(Message::LaunchGame)),
-        ]
-        .spacing(tokens::SPACE_MD)
-        .align_y(Alignment::Center);
+            );
 
+        let has_bg = p.is_warcraft();
         let foreground = container(
             column![header_bar, center_content, footer]
                 .spacing(tokens::SPACE_LG)
@@ -690,15 +804,16 @@ impl OctoApp {
         )
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(theme::window_shell_style(
-            p,
-            self.background_handle.is_some(),
-        ));
+        .style(theme::window_shell_style(p, has_bg));
 
-        let base_view: Element<'_, Message> = if let Some(ref handle) = self.background_handle {
+        let base_view: Element<'_, Message> = if has_bg {
+            let bg_handle = self
+                .background_handle
+                .as_ref()
+                .unwrap_or(&self.default_background_handle);
             stack![
                 container(
-                    image(handle.clone())
+                    image(bg_handle.clone())
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .content_fit(ContentFit::Cover),
@@ -728,48 +843,4 @@ impl OctoApp {
             stack![base_view, resize_handles()].into()
         }
     }
-}
-
-fn header_title_block<'a>(font: Font, color: Color, pad: Padding) -> Element<'a, Message> {
-    container(
-        column![
-            text("OctoWoW").font(font).size(24).color(color),
-            text("Mysteries of Azeroth")
-                .font(font)
-                .size(20)
-                .color(color),
-        ]
-        .spacing(0)
-        .align_x(Alignment::Center),
-    )
-    .padding(pad)
-    .into()
-}
-
-fn outlined_header_title<'a>(font: Font, p: Palette) -> Element<'a, Message> {
-    let shadow_alpha = if p.is_dark { 0.65 } else { 0.24 };
-    let shadow_color = Color::from_rgba(0.0, 0.0, 0.0, shadow_alpha);
-    stack![
-        header_title_block(
-            font,
-            shadow_color,
-            Padding {
-                top: 1.5,
-                right: 0.0,
-                bottom: 0.0,
-                left: 1.0,
-            },
-        ),
-        header_title_block(
-            font,
-            p.accent_fg,
-            Padding {
-                top: 0.0,
-                right: 1.0,
-                bottom: 1.5,
-                left: 0.0,
-            },
-        ),
-    ]
-    .into()
 }

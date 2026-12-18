@@ -3,17 +3,38 @@ use iced::widget::{
 };
 use iced::{Background, Border, Color, Font, Shadow, Theme};
 
-use crate::config::{AccentMode, CornerRoundness, ThemeMode};
+use crate::config::theme::{AccentSource, NavStyle, SubTabsStyle, load_theme_spec, parse_hex_rgba};
+use crate::config::{CornerRoundness, LauncherTheme, ThemeMode};
 
 pub const TABLER_FONT: Font = Font::with_name("tabler-icons");
+pub const WOW_FONT: Font = Font::with_name("Goodmountain");
+pub const MONO_FONT: Font = Font::with_name("JetBrains Mono");
 
-pub const TITLE_FONT_BYTES: &[&[u8]] = &[
-    include_bytes!("../../assets/fonts/Obsidia-Regular.ttf"),
-    include_bytes!("../../assets/fonts/Runeforge-Regular.ttf"),
-    include_bytes!("../../assets/fonts/Thornspire-Regular.ttf"),
-    include_bytes!("../../assets/fonts/Vespergoth-Regular.ttf"),
-    include_bytes!("../../assets/fonts/Azerothian-Regular.ttf"),
-];
+const FRAME_SHADOW: Shadow = Shadow {
+    color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+    offset: iced::Vector::new(0.0, 4.0),
+    blur_radius: 12.0,
+};
+
+const CTA_SHADOW: Shadow = Shadow {
+    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+    offset: iced::Vector::new(0.0, 3.0),
+    blur_radius: 10.0,
+};
+
+fn hex_color(hex: &str) -> Color {
+    let (r, g, b, a) = parse_hex_rgba(hex).unwrap_or((1.0, 0.0, 1.0, 1.0));
+    Color::from_rgba(r, g, b, a)
+}
+
+fn font_from_name(name: &str) -> Font {
+    match name {
+        "system" | "" => Font::DEFAULT,
+        "Goodmountain" => WOW_FONT,
+        "JetBrains Mono" => MONO_FONT,
+        _ => Font::DEFAULT,
+    }
+}
 
 pub mod icons {
     pub const ADD: &str = "\u{eb0b}";
@@ -26,11 +47,11 @@ pub mod icons {
     pub const RESTORE: &str = "\u{ea7a}";
     pub const CLOUD_DOWNLOAD: &str = "\u{ea71}";
     pub const GEAR: &str = "\u{eb20}";
-    pub const GLOBE: &str = "\u{eb54}";
     pub const LINK_EXTERNAL: &str = "\u{ea99}";
     pub const REFRESH: &str = "\u{eb13}";
     pub const HELP_CIRCLE: &str = "\u{f91d}";
     pub const GIT_FORK: &str = "\u{eb8f}";
+    pub const STAR: &str = "\u{eb2e}";
 }
 
 pub fn tabler_icon<'a>(glyph: &'a str, size: u32) -> text::Text<'a> {
@@ -79,12 +100,25 @@ impl Radii {
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub is_dark: bool,
+    pub has_background: bool,
+    pub heading_uses_accent: bool,
+    pub panel_shadow: bool,
+    pub cta_shadow: bool,
+    pub borderless_icon_buttons: bool,
+    pub nav_style: NavStyle,
+    pub sub_tabs_style: SubTabsStyle,
+    pub display_font: Font,
+    pub mono_font: Font,
+    pub cta_border: Color,
+    pub cta_hover: Color,
     pub radii: Radii,
     pub canvas: Color,
     pub panel: Color,
     pub card: Color,
     pub elevated: Color,
     pub divider: Color,
+    pub frame_border: Color,
+    pub card_border: Color,
     pub window_border: Color,
     pub text_primary: Color,
     pub text_secondary: Color,
@@ -154,87 +188,118 @@ fn on_accent_color(accent: Color) -> Color {
     }
 }
 
+fn mix_color(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    Color {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+fn apply_tint(base: Color, tint_color: Option<Color>, strength: f32) -> Color {
+    match (tint_color, strength > 0.0) {
+        (Some(c), true) => {
+            let mut mixed = mix_color(base, c, strength);
+            mixed.a = base.a;
+            mixed
+        }
+        _ => base,
+    }
+}
+
 impl Palette {
+    pub const fn is_warcraft(self) -> bool {
+        self.has_background
+    }
+
+    pub const fn display_font(self) -> Font {
+        self.display_font
+    }
+
+    pub const fn mono_font(self) -> Font {
+        self.mono_font
+    }
+
+    pub const fn heading_color(self) -> Color {
+        if self.heading_uses_accent {
+            self.accent_fg
+        } else {
+            self.text_primary
+        }
+    }
+
     pub fn resolve(
-        theme_mode: ThemeMode,
-        accent_mode: AccentMode,
+        launcher_theme: LauncherTheme,
+        modern_theme_mode: ThemeMode,
         roundness: CornerRoundness,
-        artwork_accent: Option<Color>,
-        has_artwork: bool,
+        bg_accent: Option<Color>,
     ) -> Self {
         let radii = Radii::from_roundness(roundness);
-        let is_dark = if has_artwork {
-            true
-        } else {
-            match theme_mode {
+        let spec = load_theme_spec(launcher_theme);
+        let is_dark = match &spec.light {
+            Some(_) => match modern_theme_mode {
                 ThemeMode::Dark => true,
                 ThemeMode::Light => false,
                 ThemeMode::System => crate::platform::detect_system_dark(),
-            }
+            },
+            None => true,
         };
-
-        let octo_purple = Color::from_rgb(0.54, 0.25, 0.85); // Official OctoWoW purple
-        let accent = match accent_mode {
-            AccentMode::Octo => octo_purple,
-            AccentMode::System => crate::platform::detect_system_accent()
-                .map(|(r, g, b)| Color::from_rgb(r, g, b))
-                .unwrap_or(Color::from_rgb(0.20, 0.72, 0.72)),
-            AccentMode::Artwork => artwork_accent.unwrap_or(octo_purple),
-            AccentMode::Amber => Color::from_rgb(0.90, 0.59, 0.22),
-            AccentMode::CosmicTeal => Color::from_rgb(0.20, 0.72, 0.72),
-            AccentMode::Blue => Color::from_rgb(0.25, 0.55, 0.95),
-            AccentMode::Green => Color::from_rgb(0.35, 0.65, 0.30),
-            AccentMode::Rose => Color::from_rgb(0.88, 0.35, 0.48),
-        };
-
-        let accent_text = on_accent_color(accent);
-
-        if is_dark {
-            let panel_a = if has_artwork { 0.68 } else { 1.0 };
-            let card_a = if has_artwork { 0.74 } else { 1.0 };
-            let elev_a = if has_artwork { 0.80 } else { 1.0 };
-            let card = Color::from_rgba(0.137, 0.137, 0.161, card_a); // #232329
-            Self {
-                is_dark: true,
-                radii,
-                canvas: Color::from_rgb(0.078, 0.078, 0.094), // #141418
-                panel: Color::from_rgba(0.106, 0.106, 0.125, panel_a), // #1B1B20
-                card,
-                elevated: Color::from_rgba(0.173, 0.173, 0.204, elev_a), // #2C2C34
-                divider: Color::from_rgba(1.0, 1.0, 1.0, 0.12),
-                window_border: Color::from_rgba(1.0, 1.0, 1.0, 0.18),
-                text_primary: Color::from_rgb(0.94, 0.94, 0.96),
-                text_secondary: Color::from_rgb(0.68, 0.68, 0.74),
-                text_muted: Color::from_rgb(0.48, 0.48, 0.55),
-                accent,
-                accent_fg: contrast_accent_fg(accent, card, true),
-                accent_text,
-                warning: Color::from_rgb(0.90, 0.65, 0.20),
-                danger: Color::from_rgb(0.88, 0.34, 0.32),
-            }
+        let colors = if is_dark {
+            &spec.dark
         } else {
-            let panel_a = if has_artwork { 0.74 } else { 1.0 };
-            let card_a = if has_artwork { 0.80 } else { 1.0 };
-            let elev_a = if has_artwork { 0.86 } else { 1.0 };
-            let card = Color::from_rgba(1.0, 1.0, 1.0, card_a); // #FFFFFF
-            Self {
-                is_dark: false,
-                radii,
-                canvas: Color::from_rgb(0.95, 0.95, 0.97), // #F2F2F7
-                panel: Color::from_rgba(0.98, 0.98, 0.99, panel_a), // #FAFAFC
-                card,
-                elevated: Color::from_rgba(0.91, 0.91, 0.94, elev_a), // #E8E8F0
-                divider: Color::from_rgba(0.0, 0.0, 0.0, 0.15),
-                window_border: Color::from_rgba(0.0, 0.0, 0.0, 0.26),
-                text_primary: Color::from_rgb(0.11, 0.11, 0.14),
-                text_secondary: Color::from_rgb(0.36, 0.36, 0.42),
-                text_muted: Color::from_rgb(0.55, 0.55, 0.62),
-                accent,
-                accent_fg: contrast_accent_fg(accent, card, false),
-                accent_text,
-                warning: Color::from_rgb(0.74, 0.48, 0.05),
-                danger: Color::from_rgb(0.80, 0.20, 0.20),
-            }
+            spec.light.as_ref().unwrap_or(&spec.dark)
+        };
+        let mono = hex_color(&colors.mono_accent);
+        let accent = match spec.accent_source {
+            AccentSource::Fixed => spec.fixed_accent.as_deref().map(hex_color).unwrap_or(mono),
+            AccentSource::System => crate::platform::detect_system_accent()
+                .map(|(r, g, b)| Color::from_rgb(r, g, b))
+                .unwrap_or(mono),
+        };
+        let accent_text = on_accent_color(accent);
+        let strength = spec.surface_tint_strength;
+        let tint = if strength > 0.0 { bg_accent } else { None };
+
+        let canvas = apply_tint(hex_color(&colors.canvas), tint, strength);
+        let mut panel = apply_tint(hex_color(&colors.panel), tint, strength);
+        panel.a = colors.panel_alpha;
+        let mut card = apply_tint(hex_color(&colors.card), tint, strength);
+        card.a = colors.card_alpha;
+        let mut elevated = apply_tint(hex_color(&colors.elevated), tint, strength);
+        elevated.a = colors.elevated_alpha;
+
+        Self {
+            is_dark,
+            has_background: spec.has_background,
+            heading_uses_accent: spec.heading_uses_accent,
+            panel_shadow: spec.panel_shadow,
+            cta_shadow: spec.cta_shadow,
+            borderless_icon_buttons: spec.borderless_icon_buttons,
+            nav_style: spec.nav_style,
+            sub_tabs_style: spec.sub_tabs_style,
+            display_font: font_from_name(&spec.display_font),
+            mono_font: font_from_name(&spec.mono_font),
+            cta_border: hex_color(&spec.cta_border),
+            cta_hover: hex_color(&spec.cta_hover),
+            radii,
+            canvas,
+            panel,
+            card,
+            elevated,
+            divider: apply_tint(hex_color(&colors.divider), tint, strength),
+            frame_border: apply_tint(hex_color(&colors.frame_border), tint, strength),
+            card_border: apply_tint(hex_color(&colors.card_border), tint, strength),
+            window_border: apply_tint(hex_color(&colors.window_border), tint, strength),
+            text_primary: hex_color(&colors.text_primary),
+            text_secondary: hex_color(&colors.text_secondary),
+            text_muted: hex_color(&colors.text_muted),
+            accent,
+            accent_fg: contrast_accent_fg(accent, card, is_dark),
+            accent_text,
+            warning: hex_color(&colors.warning),
+            danger: hex_color(&colors.danger),
         }
     }
 }
@@ -245,9 +310,14 @@ pub fn surface_card_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(p.panel)),
         border: Border {
-            color: p.divider,
+            color: p.frame_border,
             width: 1.0,
             radius: p.radii.surface.into(),
+        },
+        shadow: if p.panel_shadow {
+            FRAME_SHADOW
+        } else {
+            Shadow::default()
         },
         text_color: Some(p.text_primary),
         ..Default::default()
@@ -258,7 +328,7 @@ pub fn grouped_card_style(p: Palette) -> impl Fn(&Theme) -> container::Style {
     move |_| container::Style {
         background: Some(Background::Color(p.card)),
         border: Border {
-            color: p.divider,
+            color: p.card_border,
             width: 1.0,
             radius: p.radii.card.into(),
         },
@@ -348,21 +418,79 @@ pub fn segmented_tab_style(
 
 pub fn circle_icon_btn_style(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let bg = match status {
-            button::Status::Hovered => Background::Color(p.elevated),
-            button::Status::Pressed => Background::Color(p.divider),
-            _ => Background::Color(p.panel),
+        if !p.borderless_icon_buttons {
+            let bg = match status {
+                button::Status::Hovered => Background::Color(p.elevated),
+                button::Status::Pressed => Background::Color(p.divider),
+                _ => Background::Color(p.panel),
+            };
+            return button::Style {
+                background: Some(bg),
+                text_color: p.text_secondary,
+                border: Border {
+                    color: p.divider,
+                    width: 1.0,
+                    radius: p.radii.pill.into(),
+                },
+                ..Default::default()
+            };
+        }
+        let (bg, border_color, fg) = match status {
+            button::Status::Hovered => (
+                Some(Background::Color(p.elevated)),
+                p.card_border,
+                p.accent_fg,
+            ),
+            button::Status::Pressed => {
+                (Some(Background::Color(p.divider)), p.accent_fg, p.accent_fg)
+            }
+            _ => (None, Color::TRANSPARENT, p.text_secondary),
         };
         button::Style {
-            background: Some(bg),
-            text_color: p.text_secondary,
+            background: bg,
+            text_color: fg,
             border: Border {
-                color: p.divider,
+                color: border_color,
                 width: 1.0,
                 radius: p.radii.pill.into(),
             },
             ..Default::default()
         }
+    }
+}
+
+pub fn nav_tab_style(p: Palette, active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme, status| {
+        let fg = if active || matches!(status, button::Status::Hovered | button::Status::Pressed) {
+            p.accent_fg
+        } else {
+            p.text_primary
+        };
+        button::Style {
+            background: None,
+            text_color: fg,
+            border: Border {
+                color: Color::TRANSPARENT,
+                width: 0.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        }
+    }
+}
+
+pub fn nav_underline_style(p: Palette, active: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: if active {
+            Some(Background::Color(p.accent_fg))
+        } else {
+            None
+        },
+        border: Border {
+            radius: 1.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
     }
 }
 
@@ -388,17 +516,27 @@ pub fn ghost_button_style(p: Palette) -> impl Fn(&Theme, button::Status) -> butt
 
 pub fn outlined_button_style(p: Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_theme, status| {
-        let (bg, fg) = match status {
-            button::Status::Disabled => (Background::Color(p.panel), p.text_muted),
-            button::Status::Hovered => (Background::Color(p.elevated), p.text_primary),
-            button::Status::Pressed => (Background::Color(p.divider), p.text_primary),
-            _ => (Background::Color(p.card), p.text_primary),
+        let hover_fg = if p.is_warcraft() {
+            p.accent_fg
+        } else {
+            p.text_primary
+        };
+        let hover_border = if p.is_warcraft() {
+            p.accent_fg
+        } else {
+            p.divider
+        };
+        let (bg, fg, border_color) = match status {
+            button::Status::Disabled => (Background::Color(p.panel), p.text_muted, p.divider),
+            button::Status::Hovered => (Background::Color(p.elevated), hover_fg, hover_border),
+            button::Status::Pressed => (Background::Color(p.divider), hover_fg, hover_border),
+            _ => (Background::Color(p.card), p.text_primary, p.card_border),
         };
         button::Style {
             background: Some(bg),
             text_color: fg,
             border: Border {
-                color: p.divider,
+                color: border_color,
                 width: 1.0,
                 radius: p.radii.control.into(),
             },
@@ -421,24 +559,41 @@ pub fn primary_pill_btn_style(p: Palette) -> impl Fn(&Theme, button::Status) -> 
                 ..Default::default()
             };
         }
+        if !p.cta_shadow {
+            let bg = match status {
+                button::Status::Hovered => Color {
+                    r: (p.accent.r + 0.06).min(1.0),
+                    g: (p.accent.g + 0.06).min(1.0),
+                    b: (p.accent.b + 0.06).min(1.0),
+                    a: 1.0,
+                },
+                _ => p.accent,
+            };
+            return button::Style {
+                background: Some(Background::Color(bg)),
+                text_color: p.accent_text,
+                border: Border {
+                    color: Color::TRANSPARENT,
+                    width: 0.0,
+                    radius: p.radii.control.into(),
+                },
+                ..Default::default()
+            };
+        }
         let bg = match status {
-            button::Status::Hovered => Color {
-                r: (p.accent.r + 0.06).min(1.0),
-                g: (p.accent.g + 0.06).min(1.0),
-                b: (p.accent.b + 0.06).min(1.0),
-                a: 1.0,
-            },
+            button::Status::Hovered => p.cta_hover,
             _ => p.accent,
         };
         button::Style {
             background: Some(Background::Color(bg)),
             text_color: p.accent_text,
             border: Border {
-                color: Color::TRANSPARENT,
-                width: 0.0,
+                color: p.cta_border,
+                width: 1.5,
                 radius: p.radii.control.into(),
             },
-            ..Default::default()
+            shadow: CTA_SHADOW,
+            snap: true,
         }
     }
 }

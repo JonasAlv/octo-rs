@@ -37,7 +37,14 @@ pub fn view(app: &OctoApp, p: Palette) -> Element<'_, Message> {
         .collect();
 
     let mut header = row![
-        text("Official Artworks").size(15).color(p.text_primary),
+        text("Official Artworks")
+            .font(p.display_font())
+            .size(if p.is_warcraft() {
+                tokens::FONT_SECTION
+            } else {
+                tokens::FONT_HEADING
+            })
+            .color(p.heading_color()),
         button(tabler_icon(icons::LINK_EXTERNAL, 14).color(p.accent_fg))
             .style(theme::ghost_button_style(p))
             .padding([4, 6])
@@ -292,7 +299,7 @@ fn artwork_card<'a>(app: &'a OctoApp, item: &'a ArtworkItem, p: Palette) -> Elem
             preview,
             column![
                 text(&item.title)
-                    .size(13)
+                    .size(tokens::FONT_HEADING)
                     .color(p.text_primary)
                     .wrapping(text::Wrapping::WordOrGlyph),
                 row![artist_el, action_btn]

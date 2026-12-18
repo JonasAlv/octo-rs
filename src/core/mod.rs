@@ -2,6 +2,7 @@ pub mod addons;
 pub mod artwork;
 pub mod auth;
 pub mod catalogs;
+pub mod forever;
 pub mod hd_packs;
 pub mod launcher;
 pub mod mods;

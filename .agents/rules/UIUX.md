@@ -1,6 +1,6 @@
 # OctoWoW Launcher (`octo-rs`) UI/UX & Replicability Guidelines
 
-This document is the canonical UI/UX specification for **OctoWoW Launcher (`octo-rs`)**. Every UI change must follow **Iced's Elm Architecture** and **System76 COSMIC Desktop UX Guidelines**.
+This document is the canonical UI/UX specification for **OctoWoW Launcher (`octo-rs`)**. All UI work follows **Iced's Elm Architecture** and supports two themes: **Warcraft** *(default)* and **Modern Solid** *(stock COSMIC Dark/Light)*.
 
 ---
 
@@ -16,8 +16,9 @@ This document is the canonical UI/UX specification for **OctoWoW Launcher (`octo
    - `view()` must be **pure and synchronous**: zero file I/O, network calls, or state mutation inside `view()`.
    - All async work (HTTP requests, file dialogs, client verification/patching, torrenting, game launching) must run via `iced::Task::perform` or `iced::Task::stream` and report results back via `Message`.
    - Persist preference changes immediately via `self.persist()` inside `update()`.
-3. **COSMIC UI/UX Fidelity**
-   - Adhere to the COSMIC visual hierarchy, density, corner roundness, and Tabler icon standards below.
+3. **Dual-Theme Architecture (`Warcraft` & `Modern Solid`)**
+   - **Warcraft *(default)*:** Painted background (`default_bg.jpg` or selected artwork) with 10% background-derived surface tinting, warm obsidian surfaces, bronze-gold frames, Warcraft Gold (`#E29F17`) accent, `Goodmountain` display font, `JetBrains Mono` technical/numeric font, and open gold-underlined navigation/branch tabs.
+   - **Modern Solid:** Follows System76 COSMIC Desktop UX Guidelines — solid neutral Dark/Light surfaces (default Dark, or System/Light), 0% surface tinting, system accent color, default system sans font everywhere, `1px` neutral borders, and rounded segmented pill bars.
 
 ---
 
@@ -29,7 +30,7 @@ This document is the canonical UI/UX specification for **OctoWoW Launcher (`octo
 - `src/ui/modals/` — Overlay dialogs rendered over the dimmed main view.
 - `src/ui/widgets.rs` — Shared reusable UI primitives (`circle_btn`, `accent_text`, `setting_row`, `action_row`, etc.).
 - `src/ui/tokens.rs` — Single source of truth for shared sizing, typography, icon sizes, spacing, and padding constants (`FONT_*`, `ICON_*`, `SPACE_*`, `PAD_*`).
-- `src/ui/theme.rs` — `Palette`, `Radii`, `TABLER_FONT`, `TITLE_FONT_BYTES`, `icons::*`, `tabler_icon()`, and all `*_style(p: Palette)` functions.
+- `src/ui/theme.rs` — `Palette`, `Radii`, `TABLER_FONT`, `WOW_FONT`, `MONO_FONT`, `icons::*`, `tabler_icon()`, and all `*_style(p: Palette)` functions.
 - `src/ui/logo.rs` — Monochrome SVG logos rasterized via `resvg` with runtime accent tinting and subtle drop shadow.
 - `src/ui/tray.rs` — System tray integration (`Show` / `Hide` + `Quit`) with theme/accent-aware icon.
 
@@ -40,7 +41,7 @@ This document is the canonical UI/UX specification for **OctoWoW Launcher (`octo
 
 ---
 
-## 3. COSMIC Visual Hierarchy & Tokens
+## 3. Visual Hierarchy & Tokens
 
 Defined in [theme.rs](file:///home/me/vscode/octo-rs/src/ui/theme.rs) via `Palette`:
 

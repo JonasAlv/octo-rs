@@ -7,32 +7,33 @@ use crate::config::SERVER;
 use crate::ui::app::{Message, ModsTab, OctoApp};
 use crate::ui::theme::{self, Palette, icons, tabler_icon};
 use crate::ui::tokens;
-use crate::ui::widgets::accent_text;
+use crate::ui::widgets::{accent_text, sub_tab_title, sub_tabs_bar};
 
 pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
-    let tab_btn = |label: &'static str, tab: ModsTab| {
-        let active = app.mods_tab == tab;
-        button(text(label).size(13).color(if active {
-            p.accent_text
-        } else {
-            p.text_secondary
-        }))
-        .style(theme::segmented_tab_style(p, active))
-        .padding([6, 14])
-        .on_press(Message::SetModsTab(tab))
-    };
-
     let mut top_bar = row![
-        container(
-            row![
-                tab_btn("Mods", ModsTab::Mods),
-                tab_btn("HD Mod Packs", ModsTab::HdPacks),
-            ]
-            .spacing(4)
-            .align_y(Alignment::Center),
-        )
-        .style(theme::segmented_bar_style(p))
-        .padding(4),
+        sub_tabs_bar(
+            vec![
+                sub_tab_title(
+                    "Mods",
+                    app.mods_tab == ModsTab::Mods,
+                    p,
+                    Message::SetModsTab(ModsTab::Mods),
+                ),
+                sub_tab_title(
+                    "HD Mods",
+                    app.mods_tab == ModsTab::HdPacks,
+                    p,
+                    Message::SetModsTab(ModsTab::HdPacks),
+                ),
+                sub_tab_title(
+                    "Tweaks",
+                    app.mods_tab == ModsTab::Tweaks,
+                    p,
+                    Message::SetModsTab(ModsTab::Tweaks),
+                ),
+            ],
+            p,
+        ),
         space::horizontal(),
     ]
     .spacing(8)
@@ -91,7 +92,7 @@ pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
                 .padding([4, 8])
                 .on_press(Message::OpenUrl(SERVER.endpoints.hd_readme_url.clone())),
             );
-    } else {
+    } else if app.mods_tab == ModsTab::Mods {
         top_bar = top_bar
             .push(
                 button(
@@ -127,8 +128,10 @@ pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
             );
     }
 
-    if app.mods_tab == ModsTab::HdPacks {
-        return hd_packs::view(app, p, top_bar.into());
+    match app.mods_tab {
+        ModsTab::HdPacks => return hd_packs::view(app, p, top_bar.into()),
+        ModsTab::Tweaks => return super::tweaks::view(app, p, top_bar.into()),
+        ModsTab::Mods => {}
     }
 
     let mut mod_rows = column![].spacing(0);
@@ -156,7 +159,7 @@ pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
             .map_or(m.version.as_str(), |(v, _)| v.as_str())
             .to_string();
         let mut title_row = row![
-            if m.recommended {
+            if enabled {
                 accent_text(m.name.clone(), tokens::FONT_HEADING, p)
             } else {
                 text(m.name.clone())
@@ -165,11 +168,16 @@ pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
                     .into()
             },
             text(display_version)
+                .font(p.mono_font())
                 .size(tokens::FONT_CAPTION)
                 .color(p.text_muted),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
+        if m.recommended {
+            title_row =
+                title_row.push(tabler_icon(icons::STAR, tokens::ICON_XS).color(p.accent_fg));
+        }
         if m.is_custom {
             title_row =
                 title_row.push(text("Custom").size(tokens::FONT_CAPTION).color(p.accent_fg));
@@ -281,9 +289,11 @@ pub fn view<'a>(app: &'a OctoApp, p: Palette) -> Element<'a, Message> {
         container(mod_rows).style(theme::grouped_card_style(p)),
         dll_group,
         row![
-            accent_text("Highlighted", 12, p),
-            text(" mods are recommended.").size(12).color(p.text_muted),
-        ],
+            tabler_icon(icons::STAR, tokens::ICON_XS).color(p.accent_fg),
+            text("Recommended").size(12).color(p.text_muted),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center),
     ]
     .spacing(12)
     .padding([16, 20]);

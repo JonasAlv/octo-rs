@@ -20,7 +20,7 @@ pub fn view<'a>(
         let on_disk = app.hd_disk_state.is_pack_on_disk(pack);
         let pack_version = app.hd_release.as_deref().unwrap_or(pack.version.as_str());
         let mut title_row = row![
-            if pack.recommended {
+            if installed {
                 accent_text(pack.name.clone(), tokens::FONT_HEADING, p)
             } else {
                 text(pack.name.clone())
@@ -29,11 +29,16 @@ pub fn view<'a>(
                     .into()
             },
             text(format!("{} · {}", pack_version, pack.size_label))
+                .font(p.mono_font())
                 .size(tokens::FONT_CAPTION)
                 .color(p.text_muted),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
+        if pack.recommended {
+            title_row =
+                title_row.push(tabler_icon(icons::STAR, tokens::ICON_XS).color(p.accent_fg));
+        }
         if pack.is_custom {
             title_row =
                 title_row.push(text("Custom").size(tokens::FONT_CAPTION).color(p.accent_fg));

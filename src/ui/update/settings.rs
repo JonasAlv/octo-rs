@@ -87,20 +87,6 @@ impl OctoApp {
         let mut tasks = Vec::new();
         if update_window_icon {
             tasks.push(window::oldest().map(Message::WindowIconReady));
-            if self.desktop_entry_installed {
-                let color = self.palette.accent_fg;
-                let style = self.prefs.logo_style;
-                tasks.push(Task::perform(
-                    async move {
-                        let _ = tokio::task::spawn_blocking(move || {
-                            let rgba = crate::ui::logo::render_octopus_rgba(color, style, 256);
-                            let _ = platform::sync_desktop_icon(&rgba, 256);
-                        })
-                        .await;
-                    },
-                    |_| Message::Noop,
-                ));
-            }
         }
         Task::batch(tasks)
     }
@@ -112,10 +98,17 @@ impl OctoApp {
         match message {
             Message::PickClientDir => {
                 self.pending_install_after_pick = false;
+                let is_forever =
+                    self.prefs.client_branch == crate::config::ClientBranch::Forever116;
+                let title = if is_forever {
+                    "Select WoW Forever 1.16 Directory"
+                } else {
+                    "Select WoW 1.12.1 Client Directory"
+                };
                 Some(Task::perform(
-                    async {
+                    async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Select WoW 1.12.1 Client Directory")
+                            .set_title(title)
                             .pick_folder()
                             .await
                             .map(|h| h.path().to_path_buf())
@@ -125,10 +118,17 @@ impl OctoApp {
             }
             Message::PickClientDirForInstall => {
                 self.pending_install_after_pick = true;
+                let is_forever =
+                    self.prefs.client_branch == crate::config::ClientBranch::Forever116;
+                let title = if is_forever {
+                    "Choose Install Folder for OctoWoW Forever"
+                } else {
+                    "Choose Install Folder for OctoWoW"
+                };
                 Some(Task::perform(
-                    async {
+                    async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Choose Install Folder for OctoWoW")
+                            .set_title(title)
                             .pick_folder()
                             .await
                             .map(|h| h.path().to_path_buf())
@@ -138,9 +138,19 @@ impl OctoApp {
             }
             Message::ClientDirSelected(Some(path)) => {
                 let s = path.to_string_lossy().to_string();
-                let has_existing = is_valid_client_dir(&path);
-                self.prefs.client_dir = Some(s.clone());
-                self.refresh_mod_disk_state();
+                let is_forever =
+                    self.prefs.client_branch == crate::config::ClientBranch::Forever116;
+                let has_existing = if is_forever {
+                    crate::core::forever::is_valid_forever_dir(&path)
+                } else {
+                    is_valid_client_dir(&path)
+                };
+                if is_forever {
+                    self.prefs.forever_dir = Some(s.clone());
+                } else {
+                    self.prefs.client_dir = Some(s.clone());
+                    self.refresh_mod_disk_state();
+                }
                 self.persist();
 
                 if self.pending_install_after_pick {
@@ -164,7 +174,12 @@ impl OctoApp {
                 Some(Task::none())
             }
             Message::OpenClientFolder => {
-                if let Some(dir) = self.prefs.client_dir.as_deref() {
+                let dir = if self.prefs.client_branch == crate::config::ClientBranch::Forever116 {
+                    self.prefs.forever_dir.as_deref()
+                } else {
+                    self.prefs.client_dir.as_deref()
+                };
+                if let Some(dir) = dir {
                     let _ = open::that_detached(dir);
                 }
                 Some(Task::none())
@@ -180,15 +195,21 @@ impl OctoApp {
             }
             Message::ToggleDesktopEntry => {
                 let removing = self.desktop_entry_installed;
-                let color = self.palette.accent_fg;
-                let style = self.prefs.logo_style;
+                let palette = self.palette;
+                let shortcut_style = self.prefs.shortcut_icon_style;
+                let logo_style = self.prefs.logo_style;
                 Some(Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
                             if removing {
                                 platform::remove_desktop_entry().map(|()| false)
                             } else {
-                                let rgba = crate::ui::logo::render_octopus_rgba(color, style, 256);
+                                let rgba = crate::ui::logo::render_shortcut_rgba(
+                                    palette,
+                                    shortcut_style,
+                                    logo_style,
+                                    256,
+                                );
                                 platform::install_desktop_entry(&rgba, 256).map(|()| true)
                             }
                         })
@@ -449,14 +470,14 @@ impl OctoApp {
                 self.status_line = "Tweaks reset to defaults.".to_string();
                 Some(Task::none())
             }
-            Message::SetThemeMode(mode) => {
-                self.prefs.theme_mode = mode;
+            Message::SetLauncherTheme(theme) => {
+                self.prefs.launcher_theme = theme;
                 self.refresh_palette();
                 self.persist();
                 Some(self.sync_tray_and_window_icon(true))
             }
-            Message::SetAccentMode(accent) => {
-                self.prefs.accent_mode = accent;
+            Message::SetModernThemeMode(mode) => {
+                self.prefs.modern_theme_mode = mode;
                 self.refresh_palette();
                 self.persist();
                 Some(self.sync_tray_and_window_icon(true))
@@ -472,15 +493,17 @@ impl OctoApp {
                 self.persist();
                 Some(self.sync_tray_and_window_icon(false))
             }
+            Message::SetShortcutIconStyle(style) => {
+                self.prefs.shortcut_icon_style = style;
+                self.persist();
+                self.status_line =
+                    "Shortcut icon style saved (applies on next launch).".to_string();
+                Some(Task::none())
+            }
             Message::SetLogoStyle(style) => {
                 self.prefs.logo_style = style;
                 self.persist();
                 Some(self.sync_tray_and_window_icon(true))
-            }
-            Message::SetTitleStyle(style) => {
-                self.prefs.title_style = style;
-                self.persist();
-                Some(Task::none())
             }
             Message::SetBackgroundArtwork(opt_id) => {
                 self.prefs.background_artwork = opt_id.clone();
@@ -492,10 +515,7 @@ impl OctoApp {
                         self.background_handle = None;
                         self.artwork_accent = None;
                         self.refresh_palette();
-                        if self.prefs.accent_mode == crate::config::AccentMode::Artwork {
-                            return Some(self.sync_tray_and_window_icon(true));
-                        }
-                        Some(Task::none())
+                        Some(self.sync_tray_and_window_icon(true))
                     }
                     Some(id) => {
                         if let Some(path) = crate::core::artwork::cached_artwork_path(&id) {
@@ -512,10 +532,7 @@ impl OctoApp {
                                     None => iced::widget::image::Handle::from_path(path),
                                 });
                             self.refresh_palette();
-                            if self.prefs.accent_mode == crate::config::AccentMode::Artwork {
-                                return Some(self.sync_tray_and_window_icon(true));
-                            }
-                            Some(Task::none())
+                            Some(self.sync_tray_and_window_icon(true))
                         } else if let Some(item) =
                             self.artworks.iter().find(|a| a.id == id).cloned()
                         {
@@ -572,13 +589,10 @@ impl OctoApp {
                     self.status_line = "Background artwork updated.".to_string();
                     self.refresh_palette();
                     let thumb_task = self.sync_artwork_page_thumbs();
-                    if self.prefs.accent_mode == crate::config::AccentMode::Artwork {
-                        return Some(Task::batch([
-                            self.sync_tray_and_window_icon(true),
-                            thumb_task,
-                        ]));
-                    }
-                    return Some(thumb_task);
+                    return Some(Task::batch([
+                        self.sync_tray_and_window_icon(true),
+                        thumb_task,
+                    ]));
                 }
                 self.status_line = "Artwork cached locally.".to_string();
                 Some(self.sync_artwork_page_thumbs())
@@ -717,11 +731,10 @@ impl OctoApp {
             }
             Message::PollSystemTheme => {
                 let next = crate::ui::theme::Palette::resolve(
-                    self.prefs.theme_mode,
-                    self.prefs.accent_mode,
+                    self.prefs.launcher_theme,
+                    self.prefs.modern_theme_mode,
                     self.prefs.corner_roundness,
-                    self.artwork_accent,
-                    self.background_handle.is_some(),
+                    self.artwork_accent.or(self.default_bg_accent),
                 );
                 let changed = next.is_dark != self.palette.is_dark
                     || next.accent != self.palette.accent

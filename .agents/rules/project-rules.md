@@ -15,8 +15,9 @@ All contributors and AI agents working in this repository must follow these rule
    - **Data-driven modularity:** Model extensible catalogs (mods, HD packs, addons, logos, title fonts, theme presets, tweaks) as declarative registries/enums backed by shared install, cache, and rendering pipelines so adding a new entry requires a single data definition rather than duplicated logic or UI boilerplate.
    - **No duplicated logic:** Reuse shared helpers (`resolve_path_ci`, `theme::*_style`, `widgets::*`) instead of copy-pasting path lookups, HTTP clients, or widget styles across modules.
 
-2. **Iced + COSMIC UI/UX Fidelity**
-   - Follow [UIUX.md](UIUX.md) for all UI work: pure Elm `view()`, async `Task` execution, COSMIC surface/radius tokens in `src/ui/theme.rs`, and exclusive use of **Tabler Icons** (`assets/tabler-icons.ttf`).
+2. **Iced UI/UX & Theme Architecture**
+   - Follow [UIUX.md](UIUX.md) for all UI work: pure Elm `view()`, async `Task` execution, centralized `Palette`/`Radii` tokens in `src/ui/theme.rs`, and exclusive use of **Tabler Icons** (`assets/fonts/tabler-icons.ttf`).
+   - Support both `LauncherTheme::Warcraft` (default custom Warcraft skin) and `LauncherTheme::ModernSolid` (stock COSMIC Dark/Light guidelines).
 
 3. **No Fallbacks / Fail Fast**
    - Never add or keep legacy compatibility shims, JSON config fallbacks (TOML `config.toml` is the only config format), or silent error-swallowing branches for superseded prototypes.

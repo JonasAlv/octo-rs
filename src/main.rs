@@ -169,14 +169,13 @@ fn main() -> iced::Result {
             unsafe { std::env::set_var("WGPU_BACKEND", "gl") };
         }
     }
-    let mut app = iced::daemon(OctoApp::new, OctoApp::update, OctoApp::view)
+    iced::daemon(OctoApp::new, OctoApp::update, OctoApp::view)
         .title(OctoApp::title)
         .theme(OctoApp::theme)
         .subscription(OctoApp::subscription)
         .antialiasing(true)
-        .font(include_bytes!("../assets/fonts/tabler-icons.ttf"));
-    for font_bytes in ui::theme::TITLE_FONT_BYTES {
-        app = app.font(*font_bytes);
-    }
-    app.run()
+        .font(include_bytes!("../assets/fonts/tabler-icons.ttf"))
+        .font(include_bytes!("../assets/fonts/Goodmountain-Regular.otf"))
+        .font(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"))
+        .run()
 }

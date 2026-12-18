@@ -3,8 +3,8 @@ use std::sync::atomic::Ordering;
 use futures::SinkExt;
 use iced::{Task, window};
 
-use crate::config::is_valid_client_dir;
-use crate::core::{auth, launcher, news, updater};
+use crate::config::{ClientBranch, is_valid_client_dir};
+use crate::core::{auth, forever, launcher, news, updater};
 use crate::platform;
 use crate::ui::app::{Message, OctoApp};
 
@@ -79,7 +79,60 @@ impl OctoApp {
                 }
                 Some(Task::none())
             }
+            Message::SelectClientBranch(branch) => {
+                self.prefs.client_branch = branch;
+                if branch == ClientBranch::Forever116
+                    && self.active_tab == crate::ui::app::Tab::Mods
+                {
+                    self.active_tab = crate::ui::app::Tab::News;
+                }
+                self.persist();
+                self.status_line = match branch {
+                    ClientBranch::Classic112 => self
+                        .prefs
+                        .client_dir
+                        .as_deref()
+                        .map(|d| format!("1.12 client: {d}"))
+                        .unwrap_or_else(|| {
+                            "1.12 selected — open Settings or click Install".to_string()
+                        }),
+                    ClientBranch::Forever116 => self
+                        .prefs
+                        .forever_dir
+                        .as_deref()
+                        .map(|d| format!("Forever 1.16 client: {d}"))
+                        .unwrap_or_else(|| {
+                            "Forever 1.16 selected — click Install to pick folder".to_string()
+                        }),
+                };
+                Some(Task::none())
+            }
             Message::StartVerify => {
+                if self.prefs.client_branch == ClientBranch::Forever116 {
+                    let Some(dir) = self.prefs.forever_dir.clone() else {
+                        return Some(self.update(Message::PickClientDirForInstall));
+                    };
+                    self.busy = true;
+                    self.progress = Some(0.0);
+                    self.cancel_flag.store(false, Ordering::Relaxed);
+                    let cancel = self.cancel_flag.clone();
+                    self.status_line = "Checking Forever 1.16 manifest...".to_string();
+                    return Some(Task::stream(iced::stream::channel(
+                        32,
+                        move |mut output: futures::channel::mpsc::Sender<Message>| async move {
+                            let res = forever::sync_forever_client(
+                                std::path::Path::new(&dir),
+                                cancel,
+                                |p| {
+                                    let _ = output.try_send(Message::VerifyProgress(p));
+                                },
+                            )
+                            .await
+                            .map_err(|e| e.to_string());
+                            let _ = output.send(Message::VerifyFinished(res)).await;
+                        },
+                    )));
+                }
                 let Some(dir) = self.prefs.client_dir.clone() else {
                     return Some(self.update(Message::PickClientDir));
                 };
@@ -185,6 +238,28 @@ impl OctoApp {
                 Some(Task::none())
             }
             Message::LaunchGame => {
+                if self.prefs.client_branch == ClientBranch::Forever116 {
+                    let Some(dir) = self.prefs.forever_dir.as_deref() else {
+                        return Some(self.update(Message::PickClientDirForInstall));
+                    };
+                    if !forever::is_valid_forever_dir(std::path::Path::new(dir)) {
+                        self.status_line =
+                            "Forever client missing — click Verify to install or repair."
+                                .to_string();
+                        return Some(Task::none());
+                    }
+                    self.busy = true;
+                    self.status_line = "Launching Forever 1.16 client...".to_string();
+                    let prefs = self.prefs.clone();
+                    return Some(Task::perform(
+                        async move {
+                            forever::launch_forever_client(&prefs)
+                                .await
+                                .map_err(|e| e.to_string())
+                        },
+                        Message::GameLaunched,
+                    ));
+                }
                 let Some(dir) = self.prefs.client_dir.as_deref() else {
                     return Some(self.update(Message::PickClientDirForInstall));
                 };

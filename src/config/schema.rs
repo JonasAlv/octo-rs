@@ -3,33 +3,27 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LauncherTheme {
+    #[default]
+    Warcraft,
+    ModernSolid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
-    #[default]
     System,
+    #[default]
     Dark,
     Light,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
-pub enum AccentMode {
-    #[default]
-    Octo,
-    System,
-    Artwork,
-    Amber,
-    CosmicTeal,
-    Blue,
-    Green,
-    Rose,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
 pub enum TrayIconStyle {
-    #[default]
     Accent,
+    #[default]
     Monochrome,
 }
 
@@ -65,63 +59,20 @@ impl std::fmt::Display for LogoStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum TitleStyle {
+pub enum CornerRoundness {
+    Square,
+    SlightlySquare,
     #[default]
-    #[serde(
-        alias = "medieval",
-        alias = "fantasy",
-        alias = "pixel",
-        alias = "arcade",
-        alias = "clean",
-        alias = "bold",
-        alias = "italic",
-        alias = "tech"
-    )]
-    Azerothian,
-    Obsidia,
-    Runeforge,
-    Thornspire,
-    Vespergoth,
-}
-
-impl TitleStyle {
-    pub const ALL: &'static [Self] = &[
-        Self::Azerothian,
-        Self::Obsidia,
-        Self::Runeforge,
-        Self::Thornspire,
-        Self::Vespergoth,
-    ];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Obsidia => "Obsidia",
-            Self::Runeforge => "Runeforge",
-            Self::Thornspire => "Thornspire",
-            Self::Vespergoth => "Vespergoth",
-            Self::Azerothian => "Azerothian",
-        }
-    }
-
-    pub const fn font_name(self) -> &'static str {
-        self.label()
-    }
-}
-
-impl std::fmt::Display for TitleStyle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.label())
-    }
+    SlightlyRound,
+    Round,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum CornerRoundness {
-    Square,
+pub enum ClientBranch {
     #[default]
-    SlightlySquare,
-    SlightlyRound,
-    Round,
+    Classic112,
+    Forever116,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -271,7 +222,11 @@ pub struct ModState {
 pub struct Preferences {
     #[serde(default)]
     pub server: ServerKind,
+    #[serde(default)]
+    pub client_branch: ClientBranch,
     pub client_dir: Option<String>,
+    #[serde(default)]
+    pub forever_dir: Option<String>,
     pub version: Option<String>,
     #[serde(default = "default_true")]
     pub clean_wdb: bool,
@@ -293,15 +248,15 @@ pub struct Preferences {
     #[serde(default = "default_true")]
     pub minimize_to_tray_on_play: bool,
     #[serde(default)]
-    pub theme_mode: ThemeMode,
+    pub launcher_theme: LauncherTheme,
     #[serde(default)]
-    pub accent_mode: AccentMode,
+    pub modern_theme_mode: ThemeMode,
     #[serde(default)]
     pub tray_icon_style: TrayIconStyle,
     #[serde(default)]
-    pub logo_style: LogoStyle,
+    pub shortcut_icon_style: TrayIconStyle,
     #[serde(default)]
-    pub title_style: TitleStyle,
+    pub logo_style: LogoStyle,
     #[serde(default)]
     pub background_artwork: Option<String>,
     #[serde(default)]
@@ -334,7 +289,9 @@ impl Default for Preferences {
         }
         Self {
             server: ServerKind::Live,
+            client_branch: ClientBranch::Classic112,
             client_dir: None,
+            forever_dir: None,
             version: None,
             clean_wdb: true,
             locale: ClientLocale::EnUS,
@@ -346,13 +303,13 @@ impl Default for Preferences {
             proton_wow64: false,
             exit_on_launch: false,
             minimize_to_tray_on_play: true,
-            theme_mode: ThemeMode::System,
-            accent_mode: AccentMode::Octo,
-            tray_icon_style: TrayIconStyle::Accent,
+            launcher_theme: LauncherTheme::Warcraft,
+            modern_theme_mode: ThemeMode::Dark,
+            tray_icon_style: TrayIconStyle::Monochrome,
+            shortcut_icon_style: TrayIconStyle::Monochrome,
             logo_style: LogoStyle::Silhouette,
-            title_style: TitleStyle::Azerothian,
             background_artwork: None,
-            corner_roundness: CornerRoundness::SlightlySquare,
+            corner_roundness: CornerRoundness::SlightlyRound,
             software_rendering: false,
             launch_args: String::new(),
             share_downloads: true,
