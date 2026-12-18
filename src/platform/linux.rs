@@ -423,26 +423,63 @@ pub fn detect_system_dark() -> bool {
     true
 }
 
-pub fn detect_system_accent() -> Option<(f32, f32, f32)> {
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+fn parse_hex_rgb(raw: &str) -> Option<(f32, f32, f32)> {
+    let hex = raw.trim().trim_matches('"').trim_start_matches('#');
+    if hex.len() != 6 && hex.len() != 8 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()? as f32 / 255.0;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()? as f32 / 255.0;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()? as f32 / 255.0;
+    Some((r, g, b))
+}
 
-    // 1. KDE Plasma kdeglobals: AccentColor=R,G,B
-    if let Ok(raw) = std::fs::read_to_string(home.join(".config/kdeglobals")) {
-        for line in raw.lines() {
-            if let Some(rgb) = line.strip_prefix("AccentColor=") {
-                let parts: Vec<f32> = rgb
-                    .split(',')
-                    .filter_map(|p| p.trim().parse::<f32>().ok())
-                    .collect();
-                if parts.len() == 3 {
-                    return Some((parts[0] / 255.0, parts[1] / 255.0, parts[2] / 255.0));
+fn portal_accent_color() -> Option<(f32, f32, f32)> {
+    let conn = zbus::blocking::Connection::session().ok()?;
+    let reply = conn
+        .call_method(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            Some("org.freedesktop.portal.Settings"),
+            "ReadOne",
+            &("org.freedesktop.appearance", "accent-color"),
+        )
+        .ok()?;
+    let val: zbus::zvariant::OwnedValue = reply.body().deserialize().ok()?;
+    let (r, g, b): (f64, f64, f64) = val.try_into().ok()?;
+    if (0.0..=1.0).contains(&r) && (0.0..=1.0).contains(&g) && (0.0..=1.0).contains(&b) {
+        Some((r as f32, g as f32, b as f32))
+    } else {
+        None
+    }
+}
+
+fn cosmic_accent_color(home: &Path) -> Option<(f32, f32, f32)> {
+    let dark = detect_system_dark();
+    let v2_order = if dark {
+        [
+            ".config/cosmic/com.system76.CosmicTheme.Dark/v2/accent",
+            ".config/cosmic/com.system76.CosmicTheme.Light/v2/accent",
+        ]
+    } else {
+        [
+            ".config/cosmic/com.system76.CosmicTheme.Light/v2/accent",
+            ".config/cosmic/com.system76.CosmicTheme.Dark/v2/accent",
+        ]
+    };
+    for sub in v2_order {
+        if let Ok(raw) = std::fs::read_to_string(home.join(sub)) {
+            for line in raw.lines() {
+                if let Some(val) = line.trim().strip_prefix("base:")
+                    && let Some(rgb) = parse_hex_rgb(val.trim().trim_end_matches(','))
+                {
+                    return Some(rgb);
                 }
             }
         }
     }
 
-    // 2. COSMIC accent config (RON format: red: 0.xx, green: 0.xx, blue: 0.xx)
-    let cosmic_order = if detect_system_dark() {
+    let v1_order = if dark {
         [
             ".config/cosmic/com.system76.CosmicTheme.Dark/v1/accent",
             ".config/cosmic/com.system76.CosmicTheme.Light/v1/accent",
@@ -453,11 +490,9 @@ pub fn detect_system_accent() -> Option<(f32, f32, f32)> {
             ".config/cosmic/com.system76.CosmicTheme.Dark/v1/accent",
         ]
     };
-    for sub in cosmic_order {
+    for sub in v1_order {
         if let Ok(raw) = std::fs::read_to_string(home.join(sub)) {
-            let mut r = None;
-            let mut g = None;
-            let mut b = None;
+            let (mut r, mut g, mut b) = (None, None, None);
             for line in raw.lines() {
                 let t = line.trim().trim_end_matches(',');
                 if let Some(v) = t.strip_prefix("red:") {
@@ -473,8 +508,74 @@ pub fn detect_system_accent() -> Option<(f32, f32, f32)> {
             }
         }
     }
-
     None
+}
+
+fn kde_accent_color(home: &Path) -> Option<(f32, f32, f32)> {
+    let raw = std::fs::read_to_string(home.join(".config/kdeglobals")).ok()?;
+    for line in raw.lines() {
+        if let Some(rgb) = line.strip_prefix("AccentColor=") {
+            let parts: Vec<f32> = rgb
+                .split(',')
+                .filter_map(|p| p.trim().parse::<f32>().ok())
+                .collect();
+            if parts.len() == 3 {
+                return Some((parts[0] / 255.0, parts[1] / 255.0, parts[2] / 255.0));
+            }
+        }
+    }
+    None
+}
+
+fn gnome_accent_color() -> Option<(f32, f32, f32)> {
+    let out = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "accent-color"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .trim_matches('\'')
+        .to_ascii_lowercase();
+    let hex = match name.as_str() {
+        "blue" => "#3584e4",
+        "teal" => "#2190a4",
+        "green" => "#3a944a",
+        "yellow" => "#c88800",
+        "orange" => "#ed5b00",
+        "red" => "#e62d42",
+        "pink" => "#d56199",
+        "purple" => "#9141ac",
+        "slate" => "#6f8396",
+        _ => return None,
+    };
+    parse_hex_rgb(hex)
+}
+
+pub fn detect_system_accent() -> Option<(f32, f32, f32)> {
+    // 1. XDG Desktop Portal (standard across COSMIC, GNOME 47+, KDE Plasma 6+, etc.)
+    if let Some(rgb) = portal_accent_color() {
+        return Some(rgb);
+    }
+
+    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+
+    // 2. Desktop-specific local config fallbacks
+    if desktop.contains("KDE") {
+        return kde_accent_color(&home).or_else(|| cosmic_accent_color(&home));
+    }
+    if desktop.contains("GNOME") {
+        return gnome_accent_color();
+    }
+
+    cosmic_accent_color(&home)
+        .or_else(|| kde_accent_color(&home))
+        .or_else(gnome_accent_color)
 }
 
 fn desktop_file_path() -> anyhow::Result<PathBuf> {

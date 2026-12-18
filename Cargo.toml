@@ -69,6 +69,7 @@ librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tray-icon = { version = "0.28.0", default-features = false, features = ["ksni"] }
+zbus = { version = "5", default-features = false, features = ["blocking-api", "tokio"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 tray-icon = { version = "0.28.0", default-features = false }
