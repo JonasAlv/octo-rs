@@ -27,6 +27,7 @@ A fast, native, cross-platform Rust launcher for **OctoWoW (Mysteries of Azeroth
   - Build tools: `cmake`, `pkg-config`
   - Windowing / UI / Tray / TLS: `libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`, `libxcursor-dev`, `libxi-dev`, `libxrandr-dev`, `libdbus-1-dev`, `libgtk-3-dev`, `libssl-dev`
   - Optional runtime (to launch WoW on Linux): `umu-launcher`, Steam Proton, or Wine (`wine-cachyos` / system Wine).
+  - Optional faster rebuilds (`~/.cargo/config.toml`): `sccache` + `clang` + `mold` (`rustc-wrapper = "sccache"`, `link-arg=-fuse-ld=mold`).
 - **Windows Toolchain**
   - Rust `x86_64-pc-windows-msvc` toolchain and Visual Studio C++ Build Tools (with CMake).
   - PowerShell (built into Windows 10/11).
